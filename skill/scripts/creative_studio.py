@@ -1,0 +1,1551 @@
+#!/usr/bin/env python3
+"""
+Antigravity Creative Studio Connector CLI (v1.0.0)
+===================================================
+Zero third-party dependencies (pure Python 3.12 standard library).
+
+Unified 3-platform studio connector for Antigravity:
+1. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp)
+   - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
+   - 37 official tools: stock search/preview, direct licensed download + PDF cert,
+     AI video/image/music/SFX/voice generation, 4K upscale, BG removal, Workspaces
+   - Plus instant guest stock catalog search (https://mcp.envato.com/mcp)
+2. Storyblocks Official MCP (https://mcp.storyblocks.com/mcp)
+   - Full OAuth 2.1 PKCE (S256) + Client ID Metadata Document (CIMD) + refresh_token
+   - Direct search & download of pre-licensed 4K video, music, SFX, templates, images
+3. Google Flow (https://flow.google.com/) + Browser Companion Bridge
+   - Bidirectional Google Drive bridge <-> Windows Companion <-> Chrome Extension
+   - Push Flow shot briefs + synced reference keyframes directly into Chrome Side Panel
+   - 1-click prompt fill in flow.google.com; auto-captures completed downloads back to Antigravity
+   - Also supports visual page-scan, pick-highlighting, and download auto-capture on
+     Storyblocks & Envato Elements in Chrome!
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+# ---------------------------------------------------------------------------
+# Configuration & Constants
+# ---------------------------------------------------------------------------
+
+VERSION = "1.0.0"
+MCP_PROTOCOL_VERSION = "2025-03-26"
+CLIENT_NAME = "Antigravity Creative Studio Bridge"
+
+# Official Remote MCP Endpoints
+ENVATO_MCP_ENDPOINT = "https://app.envato.com/api/public/v1/mcp"
+ENVATO_PRM_URL = "https://app.envato.com/.well-known/oauth-protected-resource/api/public/v1/mcp"
+ENVATO_GUEST_MCP_ENDPOINT = "https://mcp.envato.com/mcp"
+ENVATO_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18766/callback"
+
+STORYBLOCKS_MCP_ENDPOINT = "https://mcp.storyblocks.com/mcp"
+STORYBLOCKS_PRM_URL = "https://mcp.storyblocks.com/.well-known/oauth-protected-resource"
+STORYBLOCKS_DEFAULT_CIMD_URL = (
+    "https://cdn.jsdelivr.net/gh/badcontent450-hub/antigravity-creative-bridge@main/oauth/storyblocks-client.json"
+)
+STORYBLOCKS_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18767/callback"
+STORYBLOCKS_DEFAULT_SCOPES = "openid email profile offline_access"
+
+# Local secure config directory
+CONFIG_DIR = Path.home() / ".config" / "antigravity-creative-studio"
+
+# Google Drive Bridge Folder IDs (Antigravity_Creative_Bridge)
+DRIVE_FOLDERS: Dict[str, str] = {
+    "root": "1a2YKkci8zHWS09gUYJ846FuPe7cwpSfN",
+    "jobs": "1vhy9vYs5E9LY8Ln_N8Mndte8xv6UtDCf",
+    "responses": "16VMFpCO7g-4cqV1db8opbTjLdMZxkimU",
+    "from_antigravity": "11B1HvMB_qoSGlgK0v1CpbZgW0EIi3gOh",
+    "inbox": "1DXFVZZd1_R1v2kVjgs8bRoECbbCfSwPd",
+    "status": "1AALQ7Q10Y3wLBlCM1FpdGjaJ6t5kiyip",
+    "plugin_package": "1b5l_GWHKv3dVqkz1tV-mn7saH3AaHqUr",
+    "auth": "1zbUO8BqP13RY2cP-SkLDJwkGSc8T1SUB",
+    "inbox_flow": "1Jaxm-fiOsBvwM99H99HbSv4mhDppTJIC",
+    "inbox_storyblocks": "1_Oo9eWzlsNPnMZFe0QxYvqICNncNsjm4",
+    "inbox_envato": "1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm",
+    "inbox_other": "1q4jBtHyEs-zA580OK3HcKYhJZWvCdUHs",
+}
+
+UPLOAD_ID_RE = re.compile(r"\(ID:\s*([A-Za-z0-9_-]+)\)")
+TRANSIENT_DRIVE_ERRORS = (
+    "error 500",
+    "error 502",
+    "error 503",
+    "error 504",
+    "error 429",
+    "internalerror",
+    "backenderror",
+    "ratelimitexceeded",
+    "userratelimitexceeded",
+    "connection reset",
+    "tls handshake timeout",
+    "i/o timeout",
+    "eof",
+)
+
+
+# ---------------------------------------------------------------------------
+# General Utilities
+# ---------------------------------------------------------------------------
+
+def utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def utc_now_iso() -> str:
+    return utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_iso_utc(value: str) -> Optional[datetime.datetime]:
+    if not value:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def ensure_config_dir() -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(CONFIG_DIR, stat.S_IRWXU)
+    except OSError:
+        pass
+
+
+def write_secure_json(path: Path, data: Dict[str, Any]) -> None:
+    ensure_config_dir()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    try:
+        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
+    tmp.replace(path)
+
+
+def read_json_if_exists(path: Path) -> Optional[Dict[str, Any]]:
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return None
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def pkce_pair() -> Tuple[str, str]:
+    verifier = b64url(secrets.token_bytes(48))
+    challenge = b64url(hashlib.sha256(verifier.encode("ascii")).digest())
+    return verifier, challenge
+
+
+def sanitize_slug(text: str, max_len: int = 48) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", (text or "").strip()).strip("_")
+    return slug[:max_len] or "item"
+
+
+def http_request(
+    url: str,
+    method: str = "GET",
+    headers: Optional[Dict[str, str]] = None,
+    body: Optional[bytes] = None,
+    timeout: float = 60.0,
+) -> Tuple[int, Dict[str, str], bytes]:
+    req_headers = {"User-Agent": f"Antigravity-Creative-Studio/{VERSION}"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            return resp.status, resp_headers, resp.read()
+    except urllib.error.HTTPError as e:
+        resp_headers = {k.lower(): v for k, v in e.headers.items()} if e.headers else {}
+        return e.code, resp_headers, e.read()
+
+
+def http_json(
+    url: str,
+    method: str = "GET",
+    headers: Optional[Dict[str, str]] = None,
+    json_body: Optional[Any] = None,
+    form_body: Optional[Dict[str, str]] = None,
+    timeout: float = 60.0,
+) -> Tuple[int, Dict[str, str], Any]:
+    hdrs = dict(headers or {})
+    raw_body: Optional[bytes] = None
+    if json_body is not None:
+        hdrs.setdefault("Content-Type", "application/json")
+        raw_body = json.dumps(json_body).encode("utf-8")
+    elif form_body is not None:
+        hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        raw_body = urllib.parse.urlencode(form_body).encode("utf-8")
+    status, resp_headers, data = http_request(url, method=method, headers=hdrs, body=raw_body, timeout=timeout)
+    text = data.decode("utf-8", errors="replace")
+    try:
+        parsed = json.loads(text) if text.strip() else None
+    except json.JSONDecodeError:
+        parsed = text
+    return status, resp_headers, parsed
+
+
+# ---------------------------------------------------------------------------
+# Google Drive Helpers (Persistence + Bridge Transport)
+# ---------------------------------------------------------------------------
+
+def find_gdrive_bin() -> Optional[str]:
+    found = shutil.which("gdrive")
+    if found:
+        return found
+    fallback = "/opt/antigravity/plugins/gdrive/skills/gdrive/scripts/gdrive"
+    return fallback if os.path.isfile(fallback) else None
+
+
+def drive_available() -> bool:
+    return find_gdrive_bin() is not None
+
+
+def run_gdrive(args: List[str], parse_json: bool = False, retries: int = 4) -> Any:
+    gdrive_bin = find_gdrive_bin()
+    if not gdrive_bin:
+        raise RuntimeError("gdrive CLI not found. Ensure the Google Drive plugin is connected.")
+    cmd = [gdrive_bin] + args
+    if parse_json and "--json" not in cmd:
+        cmd.append("--json")
+    last_err = ""
+    for attempt in range(1, retries + 1):
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode == 0:
+            out = proc.stdout.strip()
+            if parse_json:
+                return json.loads(out) if out else []
+            return out
+        last_err = (proc.stderr or proc.stdout or "").strip()
+        if attempt < retries and any(tok in last_err.lower() for tok in TRANSIENT_DRIVE_ERRORS):
+            time.sleep(0.8 * attempt)
+            continue
+        break
+    raise RuntimeError(f"gdrive failed ({' '.join(args)}): {last_err}")
+
+
+def drive_list_folder(folder_id: str) -> List[Dict[str, Any]]:
+    items = run_gdrive(["readonly", "ls", folder_id], parse_json=True)
+    return items if isinstance(items, list) else []
+
+
+def drive_download_json(file_id: str) -> Dict[str, Any]:
+    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        run_gdrive(["readonly", "download", file_id, "--out", str(tmp_path)])
+        return json.loads(tmp_path.read_text(encoding="utf-8-sig"))
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+
+
+def drive_read_json(folder_id: str, filename: str) -> Optional[Dict[str, Any]]:
+    if not drive_available():
+        return None
+    try:
+        items = drive_list_folder(folder_id)
+        match = next((it for it in items if it.get("name") == filename), None)
+        if not match:
+            return None
+        return drive_download_json(match["id"])
+    except Exception:
+        return None
+
+
+def drive_upsert_file(
+    folder_id: str,
+    filename: str,
+    content_bytes: bytes,
+    mime_type: Optional[str] = None,
+) -> Optional[str]:
+    if not drive_available():
+        return None
+    tmp_dir = Path(tempfile.mkdtemp(prefix="ag_creative_"))
+    tmp_path = tmp_dir / filename
+    try:
+        tmp_path.write_bytes(content_bytes)
+        items = drive_list_folder(folder_id)
+        existing = next((it for it in items if it.get("name") == filename), None)
+        if existing:
+            args = ["mutate", "update", existing["id"], str(tmp_path)]
+            if mime_type:
+                args += ["--mime-type", mime_type]
+            run_gdrive(args)
+            return existing["id"]
+        args = ["mutate", "upload", str(tmp_path), "--parent", folder_id]
+        if mime_type:
+            args += ["--mime-type", mime_type]
+        out = run_gdrive(args)
+        m = UPLOAD_ID_RE.search(out)
+        return m.group(1) if m else None
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def drive_upsert_json(folder_id: str, filename: str, data: Dict[str, Any]) -> Optional[str]:
+    return drive_upsert_file(
+        folder_id,
+        filename,
+        json.dumps(data, indent=2).encode("utf-8"),
+        mime_type="application/json",
+    )
+
+
+def drive_mkdir(name: str, parent_id: str) -> str:
+    items = drive_list_folder(parent_id)
+    existing = next(
+        (it for it in items if it.get("name") == name and it.get("mimeType") == "application/vnd.google-apps.folder"),
+        None,
+    )
+    if existing:
+        return existing["id"]
+    out = run_gdrive(["mutate", "mkdir", name, "--parent", parent_id])
+    m = UPLOAD_ID_RE.search(out)
+    if not m:
+        raise RuntimeError(f"Could not parse created folder ID from: {out}")
+    return m.group(1)
+
+
+def drive_trash_named(folder_id: str, filename: str) -> bool:
+    if not drive_available():
+        return False
+    try:
+        items = drive_list_folder(folder_id)
+        trashed = False
+        for it in items:
+            if it.get("name") == filename:
+                run_gdrive(["mutate", "trash", it["id"]])
+                trashed = True
+        return trashed
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Generic Streamable HTTP MCP + OAuth 2.1 PKCE Provider Engine
+# ---------------------------------------------------------------------------
+
+class OAuthMCPProvider:
+    def __init__(
+        self,
+        name: str,
+        mcp_endpoint: str,
+        prm_url: str,
+        default_redirect_uri: str,
+        default_scopes: str,
+        use_cimd: bool = False,
+        default_cimd_url: str = "",
+    ) -> None:
+        self.name = name
+        self.mcp_endpoint = mcp_endpoint
+        self.prm_url = prm_url
+        self.default_redirect_uri = default_redirect_uri
+        self.default_scopes = default_scopes
+        self.use_cimd = use_cimd
+        self.default_cimd_url = default_cimd_url
+
+        self.local_session_path = CONFIG_DIR / f"{name}_session.json"
+        self.local_pending_path = CONFIG_DIR / f"{name}_pending_auth.json"
+        self.drive_session_name = f"{name}_oauth.json"
+        self.drive_pending_name = f"{name}_pending_auth.json"
+
+    def discover_oauth(self) -> Dict[str, Any]:
+        resource = self.mcp_endpoint
+        auth_server = ""
+        scopes = self.default_scopes
+
+        status, _, prm = http_json(self.prm_url, timeout=15.0)
+        if status == 200 and isinstance(prm, dict):
+            resource = prm.get("resource") or resource
+            servers = prm.get("authorization_servers") or []
+            if servers:
+                auth_server = servers[0].rstrip("/")
+            if prm.get("scopes_supported"):
+                scopes = " ".join(prm["scopes_supported"])
+
+        if not auth_server:
+            parsed = urllib.parse.urlparse(self.mcp_endpoint)
+            auth_server = f"{parsed.scheme}://{parsed.netloc}"
+
+        asm = None
+        for well_known in (
+            f"{auth_server}/.well-known/oauth-authorization-server",
+            f"{auth_server}/.well-known/openid-configuration",
+        ):
+            st, _, data = http_json(well_known, timeout=15.0)
+            if st == 200 and isinstance(data, dict) and data.get("authorization_endpoint"):
+                asm = data
+                break
+
+        if not asm:
+            raise RuntimeError(f"Failed to discover OAuth metadata for {self.name} from {auth_server}")
+
+        if not scopes and asm.get("scopes_supported"):
+            scopes = " ".join(asm["scopes_supported"])
+
+        return {
+            "resource": resource,
+            "issuer": asm.get("issuer") or auth_server,
+            "authorization_endpoint": asm["authorization_endpoint"],
+            "token_endpoint": asm["token_endpoint"],
+            "registration_endpoint": asm.get("registration_endpoint"),
+            "revocation_endpoint": asm.get("revocation_endpoint"),
+            "client_id_metadata_document_supported": bool(asm.get("client_id_metadata_document_supported")),
+            "scopes": scopes or self.default_scopes,
+        }
+
+    def register_dcr_client(self, registration_endpoint: str, redirect_uri: str, client_name: str) -> Dict[str, Any]:
+        payload = {
+            "client_name": client_name,
+            "redirect_uris": [redirect_uri],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        }
+        status, _, data = http_json(registration_endpoint, method="POST", json_body=payload, timeout=20.0)
+        if status not in (200, 201) or not isinstance(data, dict) or not data.get("client_id"):
+            raise RuntimeError(f"{self.name} Dynamic Client Registration failed (HTTP {status}): {data}")
+        return data
+
+    def load_session(self, sync_drive: bool = True) -> Optional[Dict[str, Any]]:
+        sess = read_json_if_exists(self.local_session_path)
+        if sess:
+            return sess
+        if sync_drive:
+            sess = drive_read_json(DRIVE_FOLDERS["auth"], self.drive_session_name)
+            if sess:
+                write_secure_json(self.local_session_path, sess)
+                return sess
+        return None
+
+    def save_session(self, sess: Dict[str, Any], sync_drive: bool = True) -> None:
+        write_secure_json(self.local_session_path, sess)
+        if sync_drive and drive_available():
+            try:
+                drive_upsert_json(DRIVE_FOLDERS["auth"], self.drive_session_name, sess)
+            except Exception:
+                pass
+
+    def load_pending(self) -> Optional[Dict[str, Any]]:
+        pending = read_json_if_exists(self.local_pending_path)
+        if pending:
+            return pending
+        pending = drive_read_json(DRIVE_FOLDERS["auth"], self.drive_pending_name)
+        if pending:
+            write_secure_json(self.local_pending_path, pending)
+            return pending
+        return None
+
+    def start_auth(
+        self,
+        redirect_uri: str = "",
+        client_id: str = "",
+        client_name: str = CLIENT_NAME,
+    ) -> Dict[str, Any]:
+        meta = self.discover_oauth()
+        redir = redirect_uri or self.default_redirect_uri
+        cid = client_id.strip()
+
+        if not cid:
+            if self.use_cimd or (meta.get("client_id_metadata_document_supported") and not meta.get("registration_endpoint")):
+                cid = self.default_cimd_url
+                if not cid:
+                    raise RuntimeError(f"{self.name} requires a CIMD --client-id HTTPS URL.")
+            else:
+                existing = self.load_session(sync_drive=True)
+                if existing and existing.get("client_id") and existing.get("redirect_uri") == redir:
+                    cid = existing["client_id"]
+                else:
+                    reg_ep = meta.get("registration_endpoint")
+                    if not reg_ep:
+                        raise RuntimeError(f"{self.name} OAuth server does not advertise registration_endpoint.")
+                    dcr = self.register_dcr_client(reg_ep, redir, client_name)
+                    cid = dcr["client_id"]
+
+        verifier, challenge = pkce_pair()
+        state = b64url(secrets.token_bytes(24))
+
+        params = {
+            "response_type": "code",
+            "client_id": cid,
+            "redirect_uri": redir,
+            "scope": meta["scopes"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": state,
+            "resource": meta["resource"],
+        }
+        authorize_url = f"{meta['authorization_endpoint']}?{urllib.parse.urlencode(params)}"
+
+        pending = {
+            "provider": self.name,
+            "created_utc": utc_now_iso(),
+            "client_id": cid,
+            "redirect_uri": redir,
+            "code_verifier": verifier,
+            "state": state,
+            "issuer": meta["issuer"],
+            "token_endpoint": meta["token_endpoint"],
+            "revocation_endpoint": meta.get("revocation_endpoint"),
+            "resource": meta["resource"],
+            "scope": meta["scopes"],
+        }
+        write_secure_json(self.local_pending_path, pending)
+        if drive_available():
+            try:
+                drive_upsert_json(DRIVE_FOLDERS["auth"], self.drive_pending_name, pending)
+            except Exception:
+                pass
+
+        return {
+            "status": "pending_user_login",
+            "provider": self.name,
+            "mcp_endpoint": self.mcp_endpoint,
+            "authorize_url": authorize_url,
+            "redirect_uri": redir,
+            "next_step": (
+                f"1. Open authorize_url in your browser and sign in / approve {self.name.title()}.\n"
+                f"2. Your browser will redirect to {redir}?code=... (an expected localhost error page).\n"
+                f"3. Copy the FULL address bar URL and paste it back to Antigravity.\n"
+                f"4. Antigravity runs: {self.name} auth finish '<pasted_callback_url>'"
+            ),
+        }
+
+    def finish_auth(self, raw_callback: str) -> Dict[str, Any]:
+        pending = self.load_pending()
+        if not pending:
+            raise RuntimeError(f"No pending OAuth login found for {self.name}. Run `{self.name} auth start` first.")
+
+        raw = raw_callback.strip().strip('"').strip("'")
+        code = ""
+        returned_state = ""
+        returned_iss = ""
+
+        if raw.startswith("http://") or raw.startswith("https://") or "?" in raw:
+            parsed = urllib.parse.urlparse(raw)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if "error" in qs:
+                err = qs.get("error", ["unknown"])[0]
+                desc = qs.get("error_description", [""])[0]
+                raise RuntimeError(f"{self.name} OAuth error '{err}': {desc}")
+            code = (qs.get("code") or [""])[0]
+            returned_state = (qs.get("state") or [""])[0]
+            returned_iss = (qs.get("iss") or [""])[0]
+        else:
+            code = raw
+
+        if not code:
+            raise RuntimeError("Could not find `code` parameter in the pasted callback URL.")
+        if returned_state and returned_state != pending["state"]:
+            raise RuntimeError("OAuth state mismatch! Run `auth start` again and use the newest sign-in URL.")
+        if returned_iss and returned_iss.rstrip("/") != pending["issuer"].rstrip("/"):
+            raise RuntimeError(
+                f"RFC 9207 issuer mismatch: expected '{pending['issuer']}', got '{returned_iss}'."
+            )
+
+        form = {
+            "grant_type": "authorization_code",
+            "client_id": pending["client_id"],
+            "code": code,
+            "redirect_uri": pending["redirect_uri"],
+            "code_verifier": pending["code_verifier"],
+            "resource": pending["resource"],
+        }
+        status, _, data = http_json(pending["token_endpoint"], method="POST", form_body=form, timeout=25.0)
+        if status != 200 or not isinstance(data, dict) or not data.get("access_token"):
+            raise RuntimeError(f"{self.name} token exchange failed (HTTP {status}): {data}")
+
+        now = int(time.time())
+        expires_in = int(data.get("expires_in", 3600))
+        sess = {
+            "provider": self.name,
+            "authenticated_utc": utc_now_iso(),
+            "client_id": pending["client_id"],
+            "redirect_uri": pending["redirect_uri"],
+            "issuer": pending["issuer"],
+            "token_endpoint": pending["token_endpoint"],
+            "revocation_endpoint": pending.get("revocation_endpoint"),
+            "resource": pending["resource"],
+            "token_type": data.get("token_type", "Bearer"),
+            "scope": data.get("scope", pending.get("scope", self.default_scopes)),
+            "access_token": data["access_token"],
+            "refresh_token": data.get("refresh_token"),
+            "expires_at": now + expires_in,
+        }
+        self.save_session(sess, sync_drive=True)
+
+        if self.local_pending_path.exists():
+            self.local_pending_path.unlink()
+        drive_trash_named(DRIVE_FOLDERS["auth"], self.drive_pending_name)
+
+        client = StreamableMCPClient(self.mcp_endpoint, provider=self)
+        init_info = client.initialize()
+        tools = client.list_tools()
+
+        return {
+            "status": "connected",
+            "provider": self.name,
+            "mcp_endpoint": self.mcp_endpoint,
+            "server_info": init_info.get("serverInfo"),
+            "tools_count": len(tools),
+            "tool_names": [t.get("name") for t in tools[:50]],
+            "has_refresh_token": bool(sess.get("refresh_token")),
+            "drive_persistence": drive_available(),
+        }
+
+    def refresh_token(self, sess: Dict[str, Any]) -> Dict[str, Any]:
+        rt = sess.get("refresh_token")
+        if not rt:
+            raise RuntimeError(f"No refresh_token stored for {self.name}. Run `{self.name} auth start` to sign in again.")
+        form = {
+            "grant_type": "refresh_token",
+            "client_id": sess["client_id"],
+            "refresh_token": rt,
+            "resource": sess.get("resource", self.mcp_endpoint),
+        }
+        status, _, data = http_json(sess["token_endpoint"], method="POST", form_body=form, timeout=25.0)
+        if status != 200 or not isinstance(data, dict) or not data.get("access_token"):
+            raise RuntimeError(
+                f"{self.name} token refresh failed (HTTP {status}): {data}. Run `{self.name} auth start` to reconnect."
+            )
+        now = int(time.time())
+        expires_in = int(data.get("expires_in", 3600))
+        updated = dict(sess)
+        updated["access_token"] = data["access_token"]
+        if data.get("refresh_token"):
+            updated["refresh_token"] = data["refresh_token"]
+        updated["token_type"] = data.get("token_type", "Bearer")
+        updated["scope"] = data.get("scope", sess.get("scope", self.default_scopes))
+        updated["expires_at"] = now + expires_in
+        updated["refreshed_utc"] = utc_now_iso()
+        self.save_session(updated, sync_drive=True)
+        return updated
+
+    def get_valid_session(self, force_refresh: bool = False) -> Dict[str, Any]:
+        sess = self.load_session(sync_drive=True)
+        if not sess or not sess.get("access_token"):
+            raise RuntimeError(
+                f"Not signed into {self.name} MCP yet. Run `{self.name} auth start` to get a 1-click sign-in link."
+            )
+        now = int(time.time())
+        expires_at = int(sess.get("expires_at", 0))
+        if force_refresh or (expires_at and now >= expires_at - 120):
+            if sess.get("refresh_token"):
+                sess = self.refresh_token(sess)
+        return sess
+
+    def logout(self) -> Dict[str, Any]:
+        sess = self.load_session(sync_drive=True)
+        revoked = False
+        if sess and sess.get("revocation_endpoint"):
+            tok = sess.get("refresh_token") or sess.get("access_token")
+            if tok:
+                try:
+                    st, _, _ = http_json(
+                        sess["revocation_endpoint"],
+                        method="POST",
+                        form_body={"client_id": sess["client_id"], "token": tok},
+                        timeout=15.0,
+                    )
+                    revoked = st in (200, 204)
+                except Exception:
+                    pass
+        for p in (self.local_session_path, self.local_pending_path):
+            if p.exists():
+                p.unlink()
+        drive_trash_named(DRIVE_FOLDERS["auth"], self.drive_session_name)
+        drive_trash_named(DRIVE_FOLDERS["auth"], self.drive_pending_name)
+        return {"status": "logged_out", "provider": self.name, "revoked_upstream": revoked}
+
+
+class StreamableMCPClient:
+    def __init__(self, endpoint: str, provider: Optional[OAuthMCPProvider] = None) -> None:
+        self.endpoint = endpoint
+        self.provider = provider
+        self.session: Optional[Dict[str, Any]] = provider.get_valid_session() if provider else None
+        self.mcp_session_id: Optional[str] = None
+        self._req_id = 0
+        self._initialized = False
+
+    def _next_id(self) -> int:
+        self._req_id += 1
+        return self._req_id
+
+    @staticmethod
+    def _parse_mcp_body(content_type: str, raw: bytes) -> List[Dict[str, Any]]:
+        text = raw.decode("utf-8", errors="replace").strip()
+        if not text:
+            return []
+        if "text/event-stream" in content_type.lower() or text.startswith("event:") or text.startswith("data:"):
+            events: List[Dict[str, Any]] = []
+            data_lines: List[str] = []
+            for line in text.splitlines():
+                if line.startswith("data:"):
+                    data_lines.append(line[5:].lstrip())
+                elif line.strip() == "" and data_lines:
+                    chunk = "\n".join(data_lines).strip()
+                    data_lines = []
+                    if chunk:
+                        try:
+                            events.append(json.loads(chunk))
+                        except json.JSONDecodeError:
+                            pass
+            if data_lines:
+                chunk = "\n".join(data_lines).strip()
+                if chunk:
+                    try:
+                        events.append(json.loads(chunk))
+                    except json.JSONDecodeError:
+                        pass
+            return events
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, list) else [parsed]
+
+    def _post_rpc(
+        self,
+        payload: Dict[str, Any],
+        allow_retry_401: bool = True,
+        timeout: float = 120.0,
+    ) -> List[Dict[str, Any]]:
+        headers: Dict[str, str] = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+        }
+        if self.session and self.session.get("access_token"):
+            headers["Authorization"] = f"Bearer {self.session['access_token']}"
+        if self.mcp_session_id:
+            headers["Mcp-Session-Id"] = self.mcp_session_id
+
+        status, resp_headers, raw = http_request(
+            self.endpoint,
+            method="POST",
+            headers=headers,
+            body=json.dumps(payload).encode("utf-8"),
+            timeout=timeout,
+        )
+
+        if status == 401 and allow_retry_401 and self.provider and self.session and self.session.get("refresh_token"):
+            self.session = self.provider.refresh_token(self.session)
+            self.mcp_session_id = None
+            self._initialized = False
+            if payload.get("method") != "initialize":
+                self.initialize()
+            return self._post_rpc(payload, allow_retry_401=False, timeout=timeout)
+
+        if resp_headers.get("mcp-session-id"):
+            self.mcp_session_id = resp_headers["mcp-session-id"]
+
+        if status == 202:
+            return []
+        if status >= 400:
+            snippet = raw.decode("utf-8", errors="replace")[:600]
+            raise RuntimeError(f"MCP HTTP {status} ({self.endpoint}): {snippet}")
+
+        return self._parse_mcp_body(resp_headers.get("content-type", ""), raw)
+
+    def initialize(self) -> Dict[str, Any]:
+        if self._initialized:
+            return {}
+        req_id = self._next_id()
+        msgs = self._post_rpc(
+            {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": CLIENT_NAME, "version": VERSION},
+                },
+            }
+        )
+        result = next((m.get("result", {}) for m in msgs if m.get("id") == req_id), {})
+        try:
+            self._post_rpc({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+        except Exception:
+            pass
+        self._initialized = True
+        return result
+
+    def rpc(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: float = 120.0) -> Any:
+        self.initialize()
+        req_id = self._next_id()
+        msgs = self._post_rpc(
+            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}},
+            timeout=timeout,
+        )
+        for msg in msgs:
+            if msg.get("id") == req_id:
+                if "error" in msg:
+                    raise RuntimeError(f"MCP error ({method}): {json.dumps(msg['error'])}")
+                return msg.get("result")
+        return msgs[-1].get("result") if msgs else None
+
+    def list_tools(self) -> List[Dict[str, Any]]:
+        tools: List[Dict[str, Any]] = []
+        cursor: Optional[str] = None
+        while True:
+            params: Dict[str, Any] = {}
+            if cursor:
+                params["cursor"] = cursor
+            res = self.rpc("tools/list", params)
+            if not isinstance(res, dict):
+                break
+            tools.extend(res.get("tools", []))
+            cursor = res.get("nextCursor")
+            if not cursor:
+                break
+        return tools
+
+    def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None, timeout: float = 180.0) -> Any:
+        return self.rpc("tools/call", {"name": name, "arguments": arguments or {}}, timeout=timeout)
+
+
+ENVATO_PROVIDER = OAuthMCPProvider(
+    name="envato",
+    mcp_endpoint=ENVATO_MCP_ENDPOINT,
+    prm_url=ENVATO_PRM_URL,
+    default_redirect_uri=ENVATO_DEFAULT_REDIRECT_URI,
+    default_scopes="mcp",
+    use_cimd=False,
+)
+
+STORYBLOCKS_PROVIDER = OAuthMCPProvider(
+    name="storyblocks",
+    mcp_endpoint=STORYBLOCKS_MCP_ENDPOINT,
+    prm_url=STORYBLOCKS_PRM_URL,
+    default_redirect_uri=STORYBLOCKS_DEFAULT_REDIRECT_URI,
+    default_scopes=STORYBLOCKS_DEFAULT_SCOPES,
+    use_cimd=True,
+    default_cimd_url=STORYBLOCKS_DEFAULT_CIMD_URL,
+)
+
+
+# ---------------------------------------------------------------------------
+# Search URL Builders (for Chrome Browser Companion)
+# ---------------------------------------------------------------------------
+
+def build_search_url(provider: str, query: str, category: str = "video") -> str:
+    q_enc = urllib.parse.quote(query.strip())
+    q_plus = urllib.parse.quote_plus(query.strip())
+    cat = (category or "video").lower().strip()
+
+    if provider == "storyblocks":
+        if cat in ("audio", "music"):
+            return f"https://www.storyblocks.com/audio/search/{q_enc}?media-type=music"
+        if cat in ("sfx", "sound-effects", "sound_effects"):
+            return f"https://www.storyblocks.com/audio/search/{q_enc}?media-type=sound-effects"
+        if cat in ("image", "images", "photo", "photos"):
+            return f"https://www.storyblocks.com/images/search/{q_enc}"
+        if cat in ("template", "templates", "after-effects", "premiere"):
+            return f"https://www.storyblocks.com/video/search/{q_enc}?media-type=templates"
+        return f"https://www.storyblocks.com/video/search/{q_enc}"
+
+    if provider == "envato":
+        cat_map = {
+            "video": "stock-video",
+            "stock-video": "stock-video",
+            "footage": "stock-video",
+            "templates": "video-templates",
+            "video-templates": "video-templates",
+            "music": "audio",
+            "audio": "audio",
+            "sfx": "sound-effects",
+            "sound-effects": "sound-effects",
+            "photos": "photos",
+            "photo": "photos",
+            "graphics": "graphics",
+            "3d": "3d",
+            "fonts": "fonts",
+            "all": "all-items",
+        }
+        seg = cat_map.get(cat, "stock-video")
+        return f"https://elements.envato.com/{seg}/{q_plus}"
+
+    return "https://flow.google.com/"
+
+
+# ---------------------------------------------------------------------------
+# Command Implementations — Shared MCP Helpers
+# ---------------------------------------------------------------------------
+
+def _handle_provider_auth_status(provider: OAuthMCPProvider, verify: bool = False, refresh: bool = False) -> Tuple[int, Dict[str, Any]]:
+    sess = provider.load_session(sync_drive=True)
+    if not sess or not sess.get("access_token"):
+        return 1, {
+            "provider": provider.name,
+            "status": "disconnected",
+            "mcp_endpoint": provider.mcp_endpoint,
+            "message": f"Not signed in yet. Run `{provider.name} auth start` to generate a 1-click OAuth link.",
+        }
+
+    now = int(time.time())
+    expires_at = int(sess.get("expires_at", 0))
+    refreshed = False
+    if refresh or (expires_at and now >= expires_at - 120 and sess.get("refresh_token")):
+        sess = provider.refresh_token(sess)
+        expires_at = int(sess.get("expires_at", 0))
+        refreshed = True
+
+    remaining = max(0, expires_at - int(time.time())) if expires_at else None
+    out: Dict[str, Any] = {
+        "provider": provider.name,
+        "status": "connected",
+        "mcp_endpoint": provider.mcp_endpoint,
+        "authenticated_utc": sess.get("authenticated_utc"),
+        "refreshed_now": refreshed,
+        "expires_in_sec": remaining,
+        "has_refresh_token": bool(sess.get("refresh_token")),
+        "scope": sess.get("scope"),
+    }
+    if verify:
+        client = StreamableMCPClient(provider.mcp_endpoint, provider=provider)
+        tools = client.list_tools()
+        out["live_verified"] = True
+        out["tools_count"] = len(tools)
+    return 0, out
+
+
+def _handle_provider_tools(client: StreamableMCPClient, filter_str: str = "", schema_name: str = "") -> int:
+    tools = client.list_tools()
+    if schema_name:
+        match = next((t for t in tools if t.get("name") == schema_name), None)
+        if not match:
+            raise RuntimeError(f"Tool '{schema_name}' not found on {client.endpoint}.")
+        print(json.dumps(match, indent=2))
+        return 0
+    needle = (filter_str or "").lower().strip()
+    filtered = [
+        {
+            "name": t.get("name"),
+            "description": (t.get("description") or "").splitlines()[0][:180],
+        }
+        for t in tools
+        if not needle
+        or needle in (t.get("name") or "").lower()
+        or needle in (t.get("description") or "").lower()
+    ]
+    print(json.dumps({"endpoint": client.endpoint, "total": len(tools), "matched": len(filtered), "tools": filtered}, indent=2))
+    return 0
+
+
+def _handle_provider_call(client: StreamableMCPClient, tool_name: str, args_json: str, args_file: str, timeout: float) -> int:
+    if args_file:
+        tool_args = json.loads(Path(args_file).read_text(encoding="utf-8"))
+    elif args_json:
+        tool_args = json.loads(args_json)
+    else:
+        tool_args = {}
+    res = client.call_tool(tool_name, tool_args, timeout=timeout)
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def _handle_download(url: str, out_dir_str: str, filename: str, archive_folder_key: Optional[str]) -> int:
+    out_dir = Path(out_dir_str)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    parsed = urllib.parse.urlparse(url)
+    fname = filename or os.path.basename(parsed.path) or f"asset_{int(time.time())}.bin"
+    dest = out_dir / fname
+
+    status, headers, data = http_request(url, method="GET", timeout=300.0)
+    if status >= 400:
+        raise RuntimeError(f"Download failed (HTTP {status}) for {url}")
+    dest.write_bytes(data)
+
+    drive_id = None
+    if archive_folder_key and drive_available():
+        drive_id = drive_upsert_file(DRIVE_FOLDERS[archive_folder_key], fname, data)
+
+    print(
+        json.dumps(
+            {
+                "status": "downloaded",
+                "local_path": str(dest),
+                "filename": fname,
+                "size_bytes": len(data),
+                "sha256": sha256_file(dest),
+                "content_type": headers.get("content-type"),
+                "drive_file_id": drive_id,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Unified Status Command
+# ---------------------------------------------------------------------------
+
+def _get_bridge_heartbeat() -> Dict[str, Any]:
+    if not drive_available():
+        return {"status": "gdrive_disconnected"}
+    items = drive_list_folder(DRIVE_FOLDERS["status"])
+    hb_item = next((it for it in items if it.get("name") == "heartbeat.json"), None)
+    if not hb_item:
+        return {
+            "status": "not_installed_yet",
+            "message": "Run Install.bat from Antigravity_Creative_Bridge/Plugin_Package/ and load chrome_extension in Chrome.",
+            "plugin_folder_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS['plugin_package']}",
+        }
+    data = drive_download_json(hb_item["id"])
+    ts = parse_iso_utc(data.get("timestamp_utc", ""))
+    age_sec = int((utc_now() - ts).total_seconds()) if ts else None
+    effective = data.get("status", "unknown")
+    if effective == "online" and age_sec is not None and age_sec > 300:
+        effective = "stale"
+    data["effective_status"] = effective
+    data["heartbeat_age_sec"] = age_sec
+    return data
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    _, env_status = _handle_provider_auth_status(ENVATO_PROVIDER, verify=args.verify)
+    _, sb_status = _handle_provider_auth_status(STORYBLOCKS_PROVIDER, verify=args.verify)
+    bridge_hb = _get_bridge_heartbeat()
+
+    out = {
+        "version": VERSION,
+        "bridge_root_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS['root']}",
+        "envato_mcp": {
+            **env_status,
+            "guest_search_available": True,
+            "guest_endpoint": ENVATO_GUEST_MCP_ENDPOINT,
+        },
+        "storyblocks_mcp": sb_status,
+        "google_flow_chrome_bridge": bridge_hb,
+    }
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Google Flow + Chrome Browser Bridge Commands
+# ---------------------------------------------------------------------------
+
+def cmd_flow_queue(args: argparse.Namespace) -> int:
+    job_id = f"flow_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    ref_files: List[Dict[str, Any]] = []
+
+    if args.ref:
+        job_ref_folder_id = drive_mkdir(job_id, DRIVE_FOLDERS["from_antigravity"])
+        for ref_path_str in args.ref:
+            ref_path = Path(ref_path_str)
+            if not ref_path.is_file():
+                raise RuntimeError(f"Reference file not found: {ref_path}")
+            fid = drive_upsert_file(job_ref_folder_id, ref_path.name, ref_path.read_bytes())
+            ref_files.append(
+                {
+                    "filename": ref_path.name,
+                    "size_bytes": ref_path.stat().st_size,
+                    "sha256": sha256_file(ref_path),
+                    "relative_path": f"from_antigravity/{job_id}/{ref_path.name}",
+                    "drive_file_id": fid,
+                }
+            )
+
+    job = {
+        "job_id": job_id,
+        "provider": "flow",
+        "type": "generate",
+        "status": "queued",
+        "created_utc": utc_now_iso(),
+        "project": args.project or "default",
+        "shot_id": args.shot or job_id,
+        "title": args.title or (args.prompt[:64].strip() + ("..." if len(args.prompt) > 64 else "")),
+        "prompt": args.prompt,
+        "model": args.model,
+        "aspect_ratio": args.aspect,
+        "duration": args.duration,
+        "mode": args.mode,
+        "notes": args.notes or "",
+        "target_url": args.flow_url or "https://flow.google.com/",
+        "reference_files": ref_files,
+        "inbox_folder_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS['inbox_flow']}",
+    }
+
+    drive_id = drive_upsert_json(DRIVE_FOLDERS["jobs"], f"{job_id}.json", job)
+    print(
+        json.dumps(
+            {
+                "status": "queued",
+                "job_id": job_id,
+                "drive_file_id": drive_id,
+                "job": job,
+                "next_step": (
+                    "The job is live in your Chrome Extension Side Panel under Google Flow. "
+                    "Click 'Fill Prompt in Flow', verify settings & click Generate, then click Download — "
+                    "the file will auto-sync back to Antigravity!"
+                ),
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_bridge_search_job(args: argparse.Namespace) -> int:
+    job_id = f"{args.provider}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    search_url = args.url or build_search_url(args.provider, args.query, args.category)
+    job = {
+        "job_id": job_id,
+        "provider": args.provider,
+        "type": "search",
+        "status": "queued",
+        "created_utc": utc_now_iso(),
+        "project": args.project or "default",
+        "title": args.title or f"{args.provider.title()}: {args.query}",
+        "query": args.query,
+        "category": args.category,
+        "notes": args.notes or "",
+        "target_url": search_url,
+        "picks": [],
+        "inbox_folder_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS.get('inbox_' + args.provider, DRIVE_FOLDERS['inbox'])}",
+    }
+    drive_id = drive_upsert_json(DRIVE_FOLDERS["jobs"], f"{job_id}.json", job)
+    print(
+        json.dumps(
+            {
+                "status": "queued",
+                "job_id": job_id,
+                "drive_file_id": drive_id,
+                "search_url": search_url,
+                "job": job,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_bridge_jobs(args: argparse.Namespace) -> int:
+    items = drive_list_folder(DRIVE_FOLDERS["jobs"])
+    jobs = []
+    for it in sorted(items, key=lambda x: x.get("modifiedTime", ""), reverse=True)[: args.limit]:
+        if not it.get("name", "").endswith(".json"):
+            continue
+        try:
+            j = drive_download_json(it["id"])
+            if args.provider and args.provider != "all" and j.get("provider") != args.provider:
+                continue
+            j["_drive_id"] = it["id"]
+            jobs.append(j)
+        except Exception:
+            continue
+    print(json.dumps({"count": len(jobs), "jobs": jobs}, indent=2))
+    return 0
+
+
+def cmd_bridge_results(args: argparse.Namespace) -> int:
+    items = drive_list_folder(DRIVE_FOLDERS["responses"])
+    matches = [it for it in items if args.job_id in it.get("name", "")]
+    matches.sort(key=lambda x: x.get("modifiedTime", ""), reverse=True)
+    if not matches:
+        print(json.dumps({"status": "pending", "job_id": args.job_id, "message": "No scanned page results received yet."}, indent=2))
+        return 1
+    data = drive_download_json(matches[0]["id"])
+    downloaded_thumbs: List[Dict[str, Any]] = []
+    if args.download_thumbs:
+        out_dir = Path(args.thumb_dir) / sanitize_slug(args.job_id)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for idx, cand in enumerate(data.get("items", [])[: args.max_thumbs], start=1):
+            turl = cand.get("thumbnail") or ""
+            if not turl.startswith("http"):
+                continue
+            try:
+                st, hdrs, raw = http_request(turl, timeout=15.0)
+                if st < 400 and raw:
+                    ct = hdrs.get("content-type", "")
+                    ext = ".png" if "png" in ct else (".webp" if "webp" in ct else ".jpg")
+                    p = out_dir / f"{idx:02d}_{sanitize_slug(cand.get('title', 'item'), 30)}{ext}"
+                    p.write_bytes(raw)
+                    cand["local_thumb"] = str(p)
+                    downloaded_thumbs.append({"index": idx, "path": str(p), "title": cand.get("title"), "url": cand.get("url")})
+            except Exception:
+                pass
+    print(json.dumps({"status": "ok", "file": matches[0]["name"], "data": data, "downloaded_thumbs": downloaded_thumbs}, indent=2))
+    return 0
+
+
+def cmd_bridge_pick(args: argparse.Namespace) -> int:
+    fname = f"{args.job_id}.json"
+    items = drive_list_folder(DRIVE_FOLDERS["jobs"])
+    match = next((it for it in items if it.get("name") == fname), None)
+    if not match:
+        raise RuntimeError(f"Job '{args.job_id}' not found in Drive jobs/.")
+    job = drive_download_json(match["id"])
+    picks = job.get("picks") or []
+    for u in args.url:
+        if not any(p.get("url") == u for p in picks):
+            picks.append({"url": u, "note": args.note or "Recommended by Antigravity", "picked_utc": utc_now_iso()})
+    job["picks"] = picks
+    job["status"] = "picked"
+    job["updated_utc"] = utc_now_iso()
+    drive_upsert_json(DRIVE_FOLDERS["jobs"], fname, job)
+    print(json.dumps({"status": "picked", "job_id": args.job_id, "picks": picks}, indent=2))
+    return 0
+
+
+def _collect_inbox_entries(provider_filter: str) -> List[Dict[str, Any]]:
+    providers = ["flow", "storyblocks", "envato", "other"] if provider_filter == "all" else [provider_filter]
+    entries: List[Dict[str, Any]] = []
+    for prov in providers:
+        fid = DRIVE_FOLDERS.get(f"inbox_{prov}")
+        if not fid:
+            continue
+        items = drive_list_folder(fid)
+        meta_by_stem: Dict[str, Dict[str, Any]] = {}
+        media_items: List[Dict[str, Any]] = []
+        for it in items:
+            if it.get("mimeType") == "application/vnd.google-apps.folder":
+                continue
+            name = it.get("name", "")
+            if name.endswith(".meta.json"):
+                meta_by_stem[name[:-10]] = it
+            else:
+                media_items.append(it)
+        for it in media_items:
+            name = it["name"]
+            meta_item = meta_by_stem.get(name) or meta_by_stem.get(Path(name).stem)
+            entries.append(
+                {
+                    "provider": prov,
+                    "id": it["id"],
+                    "name": name,
+                    "size_bytes": int(it.get("size", 0)) if it.get("size") else 0,
+                    "modified_utc": it.get("modifiedTime"),
+                    "meta_drive_id": meta_item["id"] if meta_item else None,
+                }
+            )
+    entries.sort(key=lambda x: x.get("modified_utc") or "", reverse=True)
+    return entries
+
+
+def cmd_bridge_inbox(args: argparse.Namespace) -> int:
+    entries = _collect_inbox_entries(args.provider)
+    if args.name:
+        needle = args.name.lower()
+        entries = [e for e in entries if needle in e["name"].lower()]
+    if args.job_id:
+        filtered = []
+        for e in entries:
+            if args.job_id in e["name"]:
+                filtered.append(e)
+            elif e.get("meta_drive_id"):
+                try:
+                    m = drive_download_json(e["meta_drive_id"])
+                    if m.get("job_id") == args.job_id:
+                        e["meta"] = m
+                        filtered.append(e)
+                except Exception:
+                    pass
+        entries = filtered
+
+    if not args.download_latest and not args.download_all:
+        # Attach metadata for top 10
+        for e in entries[:10]:
+            if e.get("meta_drive_id") and "meta" not in e:
+                try:
+                    e["meta"] = drive_download_json(e["meta_drive_id"])
+                except Exception:
+                    pass
+        print(json.dumps({"status": "ok", "count": len(entries), "items": entries[: args.limit]}, indent=2))
+        return 0
+
+    targets = entries[:1] if args.download_latest else entries[: args.limit]
+    if not targets:
+        print(json.dumps({"status": "empty", "message": "No matching assets in Creative Bridge inbox yet."}, indent=2))
+        return 1
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    downloaded = []
+    for e in targets:
+        meta = e.get("meta")
+        if not meta and e.get("meta_drive_id"):
+            try:
+                meta = drive_download_json(e["meta_drive_id"])
+            except Exception:
+                meta = None
+        orig_name = (meta or {}).get("original_filename") or e["name"]
+        dest = out_dir / orig_name
+        run_gdrive(["readonly", "download", e["id"], "--out", str(dest)])
+        actual_sha = sha256_file(dest)
+        expected_sha = ((meta or {}).get("sha256") or "").lower()
+        downloaded.append(
+            {
+                "provider": e["provider"],
+                "local_path": str(dest),
+                "filename": orig_name,
+                "size_bytes": dest.stat().st_size,
+                "sha256": actual_sha,
+                "sha256_verified": (not expected_sha) or (actual_sha == expected_sha),
+                "drive_file_id": e["id"],
+                "meta": meta,
+            }
+        )
+    print(json.dumps({"status": "ok", "count": len(downloaded), "downloaded": downloaded}, indent=2))
+    return 0
+
+
+def cmd_bridge_wait(args: argparse.Namespace) -> int:
+    deadline = time.monotonic() + args.timeout
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    while time.monotonic() < deadline:
+        entries = _collect_inbox_entries(args.provider)
+        for e in entries:
+            meta = None
+            matched = args.job_id in e["name"]
+            if e.get("meta_drive_id"):
+                try:
+                    meta = drive_download_json(e["meta_drive_id"])
+                    if meta.get("job_id") == args.job_id:
+                        matched = True
+                except Exception:
+                    pass
+            if matched:
+                expected_size = int((meta or {}).get("size_bytes", -1))
+                if expected_size > 0 and e["size_bytes"] != expected_size:
+                    continue
+                orig_name = (meta or {}).get("original_filename") or e["name"]
+                dest = out_dir / orig_name
+                run_gdrive(["readonly", "download", e["id"], "--out", str(dest)])
+                actual_sha = sha256_file(dest)
+                expected_sha = ((meta or {}).get("sha256") or "").lower()
+                if expected_sha and actual_sha != expected_sha:
+                    time.sleep(2.0)
+                    continue
+                print(
+                    json.dumps(
+                        {
+                            "status": "received",
+                            "job_id": args.job_id,
+                            "provider": e["provider"],
+                            "local_path": str(dest),
+                            "size_bytes": dest.stat().st_size,
+                            "sha256": actual_sha,
+                            "meta": meta,
+                        },
+                        indent=2,
+                    )
+                )
+                return 0
+        time.sleep(args.poll)
+
+    print(json.dumps({"status": "timeout", "job_id": args.job_id, "waited_sec": args.timeout}, indent=2))
+    return 2
+
+
+# ---------------------------------------------------------------------------
+# Argument Parser Wiring
+# ---------------------------------------------------------------------------
+
+def add_mcp_provider_subparser(sub: argparse._SubParsersAction, name: str, provider: OAuthMCPProvider, archive_key: str, with_guest: bool = False) -> None:
+    p = sub.add_parser(name, help=f"Official {name.title()} MCP connector ({provider.mcp_endpoint})")
+    s = p.add_subparsers(dest=f"{name}_cmd", required=True)
+
+    # auth
+    p_auth = s.add_parser("auth", help=f"OAuth 2.1 PKCE login for {name.title()} MCP")
+    s_auth = p_auth.add_subparsers(dest=f"{name}_auth_cmd", required=True)
+
+    p_as = s_auth.add_parser("start", help="Generate 1-click OAuth sign-in URL")
+    p_as.add_argument("--redirect-uri", default=provider.default_redirect_uri)
+    p_as.add_argument("--client-id", default=provider.default_cimd_url if provider.use_cimd else "")
+    p_as.add_argument("--client-name", default=CLIENT_NAME)
+    p_as.set_defaults(func=lambda a, pr=provider: (print(json.dumps(pr.start_auth(a.redirect_uri, a.client_id, a.client_name), indent=2)) or 0))
+
+    p_af = s_auth.add_parser("finish", help="Complete OAuth using pasted callback URL")
+    p_af.add_argument("callback", help="Full redirect callback URL (or code)")
+    p_af.set_defaults(func=lambda a, pr=provider: (print(json.dumps(pr.finish_auth(a.callback), indent=2)) or 0))
+
+    p_ast = s_auth.add_parser("status", help="Check connection status")
+    p_ast.add_argument("--verify", action="store_true", help="Live-verify against remote MCP server")
+    p_ast.add_argument("--refresh", action="store_true", help="Force OAuth token refresh")
+    def _auth_stat(a: argparse.Namespace, pr: OAuthMCPProvider = provider) -> int:
+        rc, out = _handle_provider_auth_status(pr, verify=a.verify, refresh=a.refresh)
+        print(json.dumps(out, indent=2))
+        return rc
+    p_ast.set_defaults(func=_auth_stat)
+
+    p_alo = s_auth.add_parser("logout", help="Revoke and clear stored OAuth tokens")
+    p_alo.set_defaults(func=lambda a, pr=provider: (print(json.dumps(pr.logout(), indent=2)) or 0))
+
+    # tools
+    p_t = s.add_parser("tools", help=f"List or inspect {name.title()} MCP tools")
+    p_t.add_argument("--filter", default="")
+    p_t.add_argument("--schema", default="")
+    p_t.set_defaults(func=lambda a, pr=provider: _handle_provider_tools(StreamableMCPClient(pr.mcp_endpoint, pr), a.filter, a.schema))
+
+    # call
+    p_c = s.add_parser("call", help=f"Call any {name.title()} MCP tool")
+    p_c.add_argument("tool_name")
+    p_c.add_argument("--args", default="")
+    p_c.add_argument("--args-file", default="")
+    p_c.add_argument("--timeout", type=float, default=180.0)
+    p_c.set_defaults(func=lambda a, pr=provider: _handle_provider_call(StreamableMCPClient(pr.mcp_endpoint, pr), a.tool_name, a.args, a.args_file, a.timeout))
+
+    # download
+    p_d = s.add_parser("download", help=f"Download an asset URL from {name.title()} (+ optional Drive archive)")
+    p_d.add_argument("url")
+    p_d.add_argument("--out", default=f"/tmp/creative_studio/{name}")
+    p_d.add_argument("--filename", default="")
+    p_d.add_argument("--archive-drive", action="store_true")
+    p_d.set_defaults(func=lambda a, ak=archive_key: _handle_download(a.url, a.out, a.filename, ak if a.archive_drive else None))
+
+    if with_guest:
+        p_gt = s.add_parser("guest-tools", help="List Envato public guest search MCP tools (zero auth required)")
+        p_gt.add_argument("--filter", default="")
+        p_gt.add_argument("--schema", default="")
+        p_gt.set_defaults(func=lambda a: _handle_provider_tools(StreamableMCPClient(ENVATO_GUEST_MCP_ENDPOINT, None), a.filter, a.schema))
+
+        p_gc = s.add_parser("guest-call", help="Search Envato catalog immediately without login (guest MCP)")
+        p_gc.add_argument("tool_name")
+        p_gc.add_argument("--args", default="")
+        p_gc.add_argument("--args-file", default="")
+        p_gc.add_argument("--timeout", type=float, default=60.0)
+        p_gc.set_defaults(func=lambda a: _handle_provider_call(StreamableMCPClient(ENVATO_GUEST_MCP_ENDPOINT, None), a.tool_name, a.args, a.args_file, a.timeout))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Envato + Storyblocks + Google Flow)")
+    sub = p.add_subparsers(dest="group", required=True)
+
+    # unified status
+    p_st = sub.add_parser("status", help="Show live connection status across Envato, Storyblocks, and Google Flow Bridge")
+    p_st.add_argument("--verify", action="store_true")
+    p_st.set_defaults(func=cmd_status)
+
+    # Envato & Storyblocks Official MCPs
+    add_mcp_provider_subparser(sub, "envato", ENVATO_PROVIDER, "inbox_envato", with_guest=True)
+    add_mcp_provider_subparser(sub, "storyblocks", STORYBLOCKS_PROVIDER, "inbox_storyblocks", with_guest=False)
+
+    # Google Flow Bridge
+    p_flow = sub.add_parser("flow", help="Google Flow (flow.google.com) Chrome Bridge commands")
+    s_flow = p_flow.add_subparsers(dest="flow_cmd", required=True)
+
+    p_fq = s_flow.add_parser("queue", help="Send a Google Flow generation brief (+ optional reference frames) to Chrome")
+    p_fq.add_argument("--prompt", required=True, help="Exact visual/motion prompt to fill into Google Flow")
+    p_fq.add_argument("--model", default="Veo 3.1", help="Target Flow model (e.g., Veo 3.1, Omni 1.2, Nano Banana Pro)")
+    p_fq.add_argument("--aspect", default="16:9", help="Aspect ratio (16:9, 9:16, 1:1)")
+    p_fq.add_argument("--duration", default="8s", help="Target duration")
+    p_fq.add_argument("--mode", default="video", choices=["video", "image", "extend", "edit"], help="Generation mode")
+    p_fq.add_argument("--project", default="default", help="Project name")
+    p_fq.add_argument("--shot", default="", help="Shot ID / beat label")
+    p_fq.add_argument("--title", default="", help="Short card title")
+    p_fq.add_argument("--notes", default="", help="Extra direction / camera notes shown in Side Panel")
+    p_fq.add_argument("--flow-url", default="https://flow.google.com/", help="Specific Flow project URL (optional)")
+    p_fq.add_argument("--ref", action="append", default=[], help="Local reference image/frame path to sync to PC (repeatable)")
+    p_fq.set_defaults(func=cmd_flow_queue)
+
+    p_fj = s_flow.add_parser("jobs", help="List queued/recent Google Flow jobs")
+    p_fj.add_argument("--limit", type=int, default=20)
+    p_fj.set_defaults(func=lambda a: (setattr(a, "provider", "flow") or cmd_bridge_jobs(a)))
+
+    # Browser Bridge (shared across Flow, Storyblocks, Envato)
+    p_br = sub.add_parser("bridge", help="Chrome Extension + Windows Companion Bridge commands")
+    s_br = p_br.add_subparsers(dest="bridge_cmd", required=True)
+
+    p_bs = s_br.add_parser("status", help="Check Windows Companion & Chrome Extension heartbeat")
+    p_bs.set_defaults(func=lambda a: (print(json.dumps(_get_bridge_heartbeat(), indent=2)) or 0))
+
+    p_bsj = s_br.add_parser("search-job", help="Send a Storyblocks or Envato search job to Chrome Side Panel")
+    p_bsj.add_argument("--provider", required=True, choices=["storyblocks", "envato"])
+    p_bsj.add_argument("--query", required=True)
+    p_bsj.add_argument("--category", default="video")
+    p_bsj.add_argument("--project", default="default")
+    p_bsj.add_argument("--title", default="")
+    p_bsj.add_argument("--notes", default="")
+    p_bsj.add_argument("--url", default="")
+    p_bsj.set_defaults(func=cmd_bridge_search_job)
+
+    p_bj = s_br.add_parser("jobs", help="List jobs in Creative Bridge queue")
+    p_bj.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato"])
+    p_bj.add_argument("--limit", type=int, default=25)
+    p_bj.set_defaults(func=cmd_bridge_jobs)
+
+    p_bres = s_br.add_parser("results", help="Fetch visible search results scanned from Chrome for a job")
+    p_bres.add_argument("job_id")
+    p_bres.add_argument("--download-thumbs", action="store_true")
+    p_bres.add_argument("--max-thumbs", type=int, default=12)
+    p_bres.add_argument("--thumb-dir", default="/tmp/creative_studio/previews")
+    p_bres.set_defaults(func=cmd_bridge_results)
+
+    p_bpick = s_br.add_parser("pick", help="Highlight Antigravity's chosen stock URL(s) on the user's open Chrome tab")
+    p_bpick.add_argument("job_id")
+    p_bpick.add_argument("--url", action="append", required=True)
+    p_bpick.add_argument("--note", default="Top pick from Antigravity")
+    p_bpick.set_defaults(func=cmd_bridge_pick)
+
+    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Storyblocks / Envato")
+    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "other"])
+    p_bin.add_argument("--job-id", default="")
+    p_bin.add_argument("--name", default="")
+    p_bin.add_argument("--download-latest", action="store_true")
+    p_bin.add_argument("--download-all", action="store_true")
+    p_bin.add_argument("--limit", type=int, default=20)
+    p_bin.add_argument("--out", default="/tmp/creative_studio/inbox")
+    p_bin.set_defaults(func=cmd_bridge_inbox)
+
+    p_bw = s_br.add_parser("wait", help="Wait for an auto-captured Flow/Stock download for a specific job_id")
+    p_bw.add_argument("job_id")
+    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "other"])
+    p_bw.add_argument("--timeout", type=float, default=300.0)
+    p_bw.add_argument("--poll", type=float, default=2.5)
+    p_bw.add_argument("--out", default="/tmp/creative_studio/inbox")
+    p_bw.set_defaults(func=cmd_bridge_wait)
+
+    return p
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    try:
+        return args.func(args)
+    except Exception as exc:
+        print(json.dumps({"status": "error", "error": str(exc)}, indent=2))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
