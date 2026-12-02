@@ -1,0 +1,10 @@
+{
+  "companion_url": "http://127.0.0.1:48921",
+  "token": "",
+  "drive_inbox_urls": {
+    "root": "https://drive.google.com/drive/folders/1a2YKkci8zHWS09gUYJ846FuPe7cwpSfN",
+    "flow": "https://drive.google.com/drive/folders/1Jaxm-fiOsBvwM99H99HbSv4mhDppTJIC",
+    "storyblocks": "https://drive.google.com/drive/folders/1_Oo9eWzlsNPnMZFe0QxYvqICNncNsjm4",
+    "envato": "https://drive.google.com/drive/folders/1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm"
+  }
+}

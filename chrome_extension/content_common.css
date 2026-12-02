@@ -1,0 +1,134 @@
+/* Antigravity Creative Bridge — Scoped On-Page UI */
+#ag-bridge-pill {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 2147483640;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(11, 20, 18, 0.94);
+  color: #f5f5f5;
+  border: 1px solid rgba(1, 241, 170, 0.55);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(1, 241, 170, 0.15);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  backdrop-filter: blur(10px);
+  user-select: none;
+}
+
+#ag-bridge-pill .ag-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #01f1aa;
+  box-shadow: 0 0 8px #01f1aa;
+  flex-shrink: 0;
+}
+
+#ag-bridge-pill .ag-label {
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+#ag-bridge-pill button {
+  all: unset;
+  cursor: pointer;
+  padding: 5px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(1, 241, 170, 0.15);
+  color: #01f1aa;
+  border: 1px solid rgba(1, 241, 170, 0.4);
+  transition: background 0.15s ease, transform 0.1s ease;
+  white-space: nowrap;
+}
+
+#ag-bridge-pill button:hover {
+  background: rgba(1, 241, 170, 0.28);
+  transform: translateY(-1px);
+}
+
+#ag-bridge-pill button.ag-primary {
+  background: #01f1aa;
+  color: #071310;
+  border-color: #01f1aa;
+}
+
+#ag-bridge-pill button.ag-primary:hover {
+  background: #36f7be;
+}
+
+#ag-bridge-pill button.ag-close {
+  padding: 4px 6px;
+  background: transparent;
+  border-color: transparent;
+  color: #8fa39d;
+}
+
+#ag-bridge-pill button.ag-close:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+#ag-bridge-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 66px;
+  z-index: 2147483641;
+  max-width: 360px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(11, 22, 19, 0.96);
+  color: #f5f5f5;
+  border: 1px solid #01f1aa;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12.5px;
+  line-height: 1.4;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  pointer-events: none;
+}
+
+#ag-bridge-toast.ag-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ag-flow-filled-pulse {
+  outline: 2px solid #01f1aa !important;
+  box-shadow: 0 0 0 4px rgba(1, 241, 170, 0.28) !important;
+  transition: box-shadow 0.3s ease !important;
+}
+
+.ag-pick-highlight {
+  position: relative !important;
+  outline: 3px solid #01f1aa !important;
+  outline-offset: 2px !important;
+  border-radius: 10px !important;
+  box-shadow: 0 0 24px rgba(1, 241, 170, 0.45) !important;
+}
+
+.ag-pick-badge {
+  position: absolute !important;
+  top: 8px !important;
+  left: 8px !important;
+  z-index: 99999 !important;
+  padding: 4px 10px !important;
+  border-radius: 999px !important;
+  background: #01f1aa !important;
+  color: #071310 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.04em !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45) !important;
+  pointer-events: none !important;
+}

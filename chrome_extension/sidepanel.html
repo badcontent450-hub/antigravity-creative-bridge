@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antigravity Creative Bridge</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="AG" class="brand-icon" />
+      <div>
+        <div class="brand-title">Antigravity Bridge</div>
+        <div class="brand-sub" id="status-sub">Checking local companion…</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="status-pill offline" id="conn-pill">
+        <span class="dot"></span>
+        <span id="conn-text">Offline</span>
+      </span>
+      <button id="btn-refresh" class="icon-btn" title="Refresh queue">↻</button>
+    </div>
+  </header>
+
+  <div class="quick-launch">
+    <button class="launch-btn" data-url="https://flow.google.com/">Flow</button>
+    <button class="launch-btn" data-url="https://www.storyblocks.com/">Storyblocks</button>
+    <button class="launch-btn" data-url="https://elements.envato.com/">Envato</button>
+    <button class="launch-btn accent" id="btn-open-drive">Drive Inbox</button>
+  </div>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="flow">
+      Google Flow <span class="badge" id="badge-flow">0</span>
+    </button>
+    <button class="tab" data-tab="stock">
+      Stock <span class="badge" id="badge-stock">0</span>
+    </button>
+    <button class="tab" data-tab="captures">
+      Captures <span class="badge" id="badge-captures">0</span>
+    </button>
+    <button class="tab" data-tab="setup">Setup</button>
+  </nav>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <main class="content">
+    <!-- TAB 1: GOOGLE FLOW -->
+    <section id="tab-flow" class="panel active">
+      <div class="section-head">
+        <h2>Flow Shot Queue</h2>
+        <button class="btn ghost small" id="btn-toggle-import">+ Paste Job</button>
+      </div>
+
+      <div id="import-box" class="card hidden">
+        <label class="field-label">Paste Job JSON from Antigravity (optional offline mode)</label>
+        <textarea id="import-json" rows="4" placeholder='{"provider":"flow","prompt":"...","model":"Veo 3.1","aspect_ratio":"16:9"}'></textarea>
+        <div class="row end">
+          <button class="btn ghost small" id="btn-cancel-import">Cancel</button>
+          <button class="btn primary small" id="btn-do-import">Add to Queue</button>
+        </div>
+      </div>
+
+      <div id="flow-list" class="stack"></div>
+    </section>
+
+    <!-- TAB 2: STORYBLOCKS & ENVATO -->
+    <section id="tab-stock" class="panel">
+      <div class="section-head">
+        <h2>Storyblocks &amp; Envato</h2>
+        <button class="btn primary small" id="btn-scan-tab">Scan Open Tab → AG</button>
+      </div>
+      <div class="hint-box">
+        <strong>Tip:</strong> Storyblocks &amp; Envato also work via <strong>direct Official MCP</strong> inside Antigravity. Use this tab whenever you browse visually — every download you click auto-syncs straight to Antigravity!
+      </div>
+      <div id="stock-list" class="stack"></div>
+    </section>
+
+    <!-- TAB 3: CAPTURES & MANUAL PUSH -->
+    <section id="tab-captures" class="panel">
+      <div class="section-head">
+        <h2>Auto-Synced Captures</h2>
+        <label class="toggle-inline">
+          <input type="checkbox" id="toggle-auto-top" checked />
+          <span>Auto-Capture</span>
+        </label>
+      </div>
+      <div id="captures-list" class="stack"></div>
+
+      <div class="section-head" style="margin-top: 18px;">
+        <h2>Recent Chrome Downloads</h2>
+        <button class="btn ghost small" id="btn-reload-downloads">Reload</button>
+      </div>
+      <div id="downloads-list" class="stack"></div>
+    </section>
+
+    <!-- TAB 4: SETUP & SETTINGS -->
+    <section id="tab-setup" class="panel">
+      <div class="card">
+        <h3>Connection Settings</h3>
+        <label class="field-label">Local Companion URL</label>
+        <input type="text" id="cfg-url" value="http://127.0.0.1:48921" />
+
+        <label class="field-label">Local Bridge Token <span class="muted">(auto-filled by Install.bat)</span></label>
+        <input type="password" id="cfg-token" placeholder="Auto-loaded from bridge_config.json" />
+
+        <div class="checkbox-group">
+          <label><input type="checkbox" id="cfg-auto" checked /> Auto-capture downloads to Antigravity</label>
+          <label><input type="checkbox" id="cfg-flow" checked /> Google Flow (`flow.google.com`)</label>
+          <label><input type="checkbox" id="cfg-sb" checked /> Storyblocks (`storyblocks.com`)</label>
+          <label><input type="checkbox" id="cfg-env" checked /> Envato Elements (`elements.envato.com`)</label>
+        </div>
+
+        <div class="row end">
+          <button class="btn primary" id="btn-save-settings">Save &amp; Test</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Quick Setup Guide</h3>
+        <ol class="steps">
+          <li>Install <strong>Google Drive for Desktop</strong> signed into your Antigravity Google account.</li>
+          <li>Double-click <code>Install.bat</code> inside <code>Antigravity_Creative_Bridge/Plugin_Package/</code>.</li>
+          <li>Look for the mint <strong>AG</strong> icon in your Windows System Tray — this panel turns green automatically!</li>
+        </ol>
+        <p class="muted small" id="diag-text"></p>
+      </div>
+    </section>
+  </main>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+{
+  "manifest_version": 3,
+  "name": "Antigravity Creative Bridge",
+  "version": "1.0.0",
+  "description": "Connects Google Flow (flow.google.com), Storyblocks, and Envato Elements directly to Antigravity for 1-click prompt sync, stock picks, and automatic download sync.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Antigravity Creative Bridge",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "sidePanel",
+    "downloads",
+    "storage",
+    "tabs",
+    "activeTab",
+    "contextMenus",
+    "notifications",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:48921/*",
+    "http://localhost:48921/*",
+    "https://flow.google.com/*",
+    "https://labs.google/*",
+    "https://*.storyblocks.com/*",
+    "https://elements.envato.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://flow.google.com/*",
+        "https://labs.google/*"
+      ],
+      "css": ["content_common.css"],
+      "js": ["content_flow.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.storyblocks.com/*",
+        "https://elements.envato.com/*"
+      ],
+      "css": ["content_common.css"],
+      "js": ["content_stock.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
