@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.0.0)
+Antigravity Creative Studio Connector CLI (v1.2.0)
 ===================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
-Unified 3-platform studio connector for Antigravity:
-1. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp)
-   - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
-   - 37 official tools: stock search/preview, direct licensed download + PDF cert,
-     AI video/image/music/SFX/voice generation, 4K upscale, BG removal, Workspaces
-   - Plus instant guest stock catalog search (https://mcp.envato.com/mcp)
-2. Storyblocks Official MCP (https://mcp.storyblocks.com/mcp)
+Unified 5-platform studio connector for Antigravity:
+1. Storyblocks Official MCP (https://mcp.storyblocks.com/mcp)
    - Full OAuth 2.1 PKCE (S256) + Client ID Metadata Document (CIMD) + refresh_token
    - Direct search & download of pre-licensed 4K video, music, SFX, templates, images
-3. Google Flow (https://flow.google.com/) + Browser Companion Bridge
+2. Freepik / Magnific Official MCP (https://mcp.magnific.com)
+   - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
+   - 236 official tools: Freepik 250M+ stock search & direct licensed download (stock_search,
+     stock_download), AI video/image/audio/3D generation, Magnific 2x-16x upscale, lip-sync,
+     relighting, VFX, and Spaces — zero API key required (uses user's Freepik/Magnific plan)
+3. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp)
+   - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
+   - 37 official tools + instant unauthenticated Guest Catalog Search (https://mcp.envato.com/mcp)
+4. Google Flow (https://flow.google.com/) & Artlist (https://artlist.io/) Browser Companion Bridge
    - Bidirectional Google Drive bridge <-> Windows Companion <-> Chrome Extension
    - Push Flow shot briefs + synced reference keyframes directly into Chrome Side Panel
    - 1-click prompt fill in flow.google.com; auto-captures completed downloads back to Antigravity
    - Also supports visual page-scan, pick-highlighting, and download auto-capture on
-     Storyblocks & Envato Elements in Chrome!
+     Artlist, Storyblocks, and Envato Elements in Chrome!
 """
 
 from __future__ import annotations
@@ -48,7 +51,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -65,6 +68,11 @@ STORYBLOCKS_DEFAULT_CIMD_URL = (
 )
 STORYBLOCKS_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18767/callback"
 STORYBLOCKS_DEFAULT_SCOPES = "openid email profile offline_access"
+
+FREEPIK_MCP_ENDPOINT = "https://mcp.magnific.com"
+FREEPIK_PRM_URL = "https://mcp.magnific.com/.well-known/oauth-protected-resource"
+FREEPIK_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18769/callback"
+FREEPIK_DEFAULT_SCOPES = "openid profile email offline_access mcp:custom-audience"
 
 # Local secure config directory
 CONFIG_DIR = Path.home() / ".config" / "antigravity-creative-studio"
@@ -83,6 +91,7 @@ DRIVE_FOLDERS: Dict[str, str] = {
     "inbox_storyblocks": "1_Oo9eWzlsNPnMZFe0QxYvqICNncNsjm4",
     "inbox_envato": "1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm",
     "inbox_artlist": "1abk3gf7n-E9buZ_VyoVooRCzsqnQqD6A",
+    "inbox_freepik": "1ikW_wtvmBLBu02huV1iLfP0HcSQa1IGK",
     "inbox_other": "1q4jBtHyEs-zA580OK3HcKYhJZWvCdUHs",
 }
 
@@ -372,6 +381,7 @@ class OAuthMCPProvider:
         default_scopes: str,
         use_cimd: bool = False,
         default_cimd_url: str = "",
+        force_scopes: bool = False,
     ) -> None:
         self.name = name
         self.mcp_endpoint = mcp_endpoint
@@ -380,6 +390,7 @@ class OAuthMCPProvider:
         self.default_scopes = default_scopes
         self.use_cimd = use_cimd
         self.default_cimd_url = default_cimd_url
+        self.force_scopes = force_scopes
 
         self.local_session_path = CONFIG_DIR / f"{name}_session.json"
         self.local_pending_path = CONFIG_DIR / f"{name}_pending_auth.json"
@@ -390,6 +401,8 @@ class OAuthMCPProvider:
         resource = self.mcp_endpoint
         auth_server = ""
         scopes = self.default_scopes
+        parsed_ep = urllib.parse.urlparse(self.mcp_endpoint)
+        ep_origin = f"{parsed_ep.scheme}://{parsed_ep.netloc}"
 
         status, _, prm = http_json(self.prm_url, timeout=15.0)
         if status == 200 and isinstance(prm, dict):
@@ -397,18 +410,21 @@ class OAuthMCPProvider:
             servers = prm.get("authorization_servers") or []
             if servers:
                 auth_server = servers[0].rstrip("/")
-            if prm.get("scopes_supported"):
+            if not self.force_scopes and prm.get("scopes_supported"):
                 scopes = " ".join(prm["scopes_supported"])
 
         if not auth_server:
-            parsed = urllib.parse.urlparse(self.mcp_endpoint)
-            auth_server = f"{parsed.scheme}://{parsed.netloc}"
+            auth_server = ep_origin
 
-        asm = None
-        for well_known in (
+        candidates = [
             f"{auth_server}/.well-known/oauth-authorization-server",
             f"{auth_server}/.well-known/openid-configuration",
-        ):
+        ]
+        if ep_origin != auth_server:
+            candidates.append(f"{ep_origin}/.well-known/oauth-authorization-server")
+
+        asm = None
+        for well_known in candidates:
             st, _, data = http_json(well_known, timeout=15.0)
             if st == 200 and isinstance(data, dict) and data.get("authorization_endpoint"):
                 asm = data
@@ -858,6 +874,16 @@ STORYBLOCKS_PROVIDER = OAuthMCPProvider(
     default_cimd_url=STORYBLOCKS_DEFAULT_CIMD_URL,
 )
 
+FREEPIK_PROVIDER = OAuthMCPProvider(
+    name="freepik",
+    mcp_endpoint=FREEPIK_MCP_ENDPOINT,
+    prm_url=FREEPIK_PRM_URL,
+    default_redirect_uri=FREEPIK_DEFAULT_REDIRECT_URI,
+    default_scopes=FREEPIK_DEFAULT_SCOPES,
+    use_cimd=False,
+    force_scopes=True,
+)
+
 
 # ---------------------------------------------------------------------------
 # Search URL Builders (for Chrome Browser Companion)
@@ -910,6 +936,17 @@ def build_search_url(provider: str, query: str, category: str = "video") -> str:
         if cat in ("ai", "ai-video"):
             return "https://artlist.io/ai/video-generator"
         return f"https://artlist.io/royalty-free-music/search?terms={q_plus}"
+
+    if provider in ("freepik", "magnific"):
+        if cat in ("video", "footage", "stock-video"):
+            return f"https://www.freepik.com/videos/search?format=search&query={q_plus}"
+        if cat in ("vector", "vectors", "svg"):
+            return f"https://www.freepik.com/search?format=search&query={q_plus}&type=vector"
+        if cat in ("photo", "photos", "image", "images"):
+            return f"https://www.freepik.com/search?format=search&query={q_plus}&type=photo"
+        if cat in ("icon", "icons"):
+            return f"https://www.freepik.com/search?format=search&query={q_plus}&type=icon"
+        return f"https://www.freepik.com/search?format=search&query={q_plus}"
 
     return "https://flow.google.com/"
 
@@ -1052,17 +1089,19 @@ def _get_bridge_heartbeat() -> Dict[str, Any]:
 def cmd_status(args: argparse.Namespace) -> int:
     _, env_status = _handle_provider_auth_status(ENVATO_PROVIDER, verify=args.verify)
     _, sb_status = _handle_provider_auth_status(STORYBLOCKS_PROVIDER, verify=args.verify)
+    _, fp_status = _handle_provider_auth_status(FREEPIK_PROVIDER, verify=args.verify)
     bridge_hb = _get_bridge_heartbeat()
 
     out = {
         "version": VERSION,
         "bridge_root_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS['root']}",
+        "storyblocks_mcp": sb_status,
+        "freepik_mcp": fp_status,
         "envato_mcp": {
             **env_status,
             "guest_search_available": True,
             "guest_endpoint": ENVATO_GUEST_MCP_ENDPOINT,
         },
-        "storyblocks_mcp": sb_status,
         "google_flow_chrome_bridge": bridge_hb,
     }
     print(json.dumps(out, indent=2))
@@ -1237,7 +1276,7 @@ def cmd_bridge_pick(args: argparse.Namespace) -> int:
 
 
 def _collect_inbox_entries(provider_filter: str) -> List[Dict[str, Any]]:
-    providers = ["flow", "storyblocks", "envato", "artlist", "other"] if provider_filter == "all" else [provider_filter]
+    providers = ["flow", "storyblocks", "freepik", "envato", "artlist", "other"] if provider_filter == "all" else [provider_filter]
     entries: List[Dict[str, Any]] = []
     for prov in providers:
         fid = DRIVE_FOLDERS.get(f"inbox_{prov}")
@@ -1392,8 +1431,15 @@ def cmd_bridge_wait(args: argparse.Namespace) -> int:
 # Argument Parser Wiring
 # ---------------------------------------------------------------------------
 
-def add_mcp_provider_subparser(sub: argparse._SubParsersAction, name: str, provider: OAuthMCPProvider, archive_key: str, with_guest: bool = False) -> None:
-    p = sub.add_parser(name, help=f"Official {name.title()} MCP connector ({provider.mcp_endpoint})")
+def add_mcp_provider_subparser(
+    sub: argparse._SubParsersAction,
+    name: str,
+    provider: OAuthMCPProvider,
+    archive_key: str,
+    with_guest: bool = False,
+    aliases: Optional[List[str]] = None,
+) -> None:
+    p = sub.add_parser(name, aliases=aliases or [], help=f"Official {name.title()} MCP connector ({provider.mcp_endpoint})")
     s = p.add_subparsers(dest=f"{name}_cmd", required=True)
 
     # auth
@@ -1459,17 +1505,18 @@ def add_mcp_provider_subparser(sub: argparse._SubParsersAction, name: str, provi
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Envato + Storyblocks + Google Flow)")
+    p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Storyblocks + Freepik/Magnific + Envato + Google Flow + Artlist)")
     sub = p.add_subparsers(dest="group", required=True)
 
     # unified status
-    p_st = sub.add_parser("status", help="Show live connection status across Envato, Storyblocks, and Google Flow Bridge")
+    p_st = sub.add_parser("status", help="Show live connection status across Storyblocks, Freepik/Magnific, Envato, and Google Flow/Artlist Bridge")
     p_st.add_argument("--verify", action="store_true")
     p_st.set_defaults(func=cmd_status)
 
-    # Envato & Storyblocks Official MCPs
-    add_mcp_provider_subparser(sub, "envato", ENVATO_PROVIDER, "inbox_envato", with_guest=True)
+    # Storyblocks, Freepik/Magnific & Envato Official MCPs
     add_mcp_provider_subparser(sub, "storyblocks", STORYBLOCKS_PROVIDER, "inbox_storyblocks", with_guest=False)
+    add_mcp_provider_subparser(sub, "freepik", FREEPIK_PROVIDER, "inbox_freepik", with_guest=False, aliases=["magnific"])
+    add_mcp_provider_subparser(sub, "envato", ENVATO_PROVIDER, "inbox_envato", with_guest=True)
 
     # Google Flow Bridge
     p_flow = sub.add_parser("flow", help="Google Flow (flow.google.com) Chrome Bridge commands")
@@ -1493,15 +1540,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_fj.add_argument("--limit", type=int, default=20)
     p_fj.set_defaults(func=lambda a: (setattr(a, "provider", "flow") or cmd_bridge_jobs(a)))
 
-    # Browser Bridge (shared across Flow, Storyblocks, Envato)
+    # Browser Bridge (shared across Flow, Storyblocks, Envato, Artlist)
     p_br = sub.add_parser("bridge", help="Chrome Extension + Windows Companion Bridge commands")
     s_br = p_br.add_subparsers(dest="bridge_cmd", required=True)
 
     p_bs = s_br.add_parser("status", help="Check Windows Companion & Chrome Extension heartbeat")
     p_bs.set_defaults(func=lambda a: (print(json.dumps(_get_bridge_heartbeat(), indent=2)) or 0))
 
-    p_bsj = s_br.add_parser("search-job", help="Send a Storyblocks, Envato, or Artlist search job to Chrome Side Panel")
-    p_bsj.add_argument("--provider", required=True, choices=["storyblocks", "envato", "artlist"])
+    p_bsj = s_br.add_parser("search-job", help="Send a Storyblocks, Envato, Artlist, or Freepik search job to Chrome Side Panel")
+    p_bsj.add_argument("--provider", required=True, choices=["storyblocks", "envato", "artlist", "freepik"])
     p_bsj.add_argument("--query", required=True)
     p_bsj.add_argument("--category", default="video")
     p_bsj.add_argument("--project", default="default")
@@ -1511,7 +1558,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bsj.set_defaults(func=cmd_bridge_search_job)
 
     p_bj = s_br.add_parser("jobs", help="List jobs in Creative Bridge queue")
-    p_bj.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "artlist"])
+    p_bj.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "artlist", "freepik"])
     p_bj.add_argument("--limit", type=int, default=25)
     p_bj.set_defaults(func=cmd_bridge_jobs)
 
@@ -1528,8 +1575,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bpick.add_argument("--note", default="Top pick from Antigravity")
     p_bpick.set_defaults(func=cmd_bridge_pick)
 
-    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Storyblocks / Envato / Artlist")
-    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "artlist", "other"])
+    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Storyblocks / Freepik / Envato / Artlist")
+    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "envato", "artlist", "other"])
     p_bin.add_argument("--job-id", default="")
     p_bin.add_argument("--name", default="")
     p_bin.add_argument("--download-latest", action="store_true")
@@ -1540,7 +1587,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bw = s_br.add_parser("wait", help="Wait for an auto-captured Flow/Stock download for a specific job_id")
     p_bw.add_argument("job_id")
-    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "artlist", "other"])
+    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "envato", "artlist", "other"])
     p_bw.add_argument("--timeout", type=float, default=300.0)
     p_bw.add_argument("--poll", type=float, default=2.5)
     p_bw.add_argument("--out", default="/tmp/creative_studio/inbox")
