@@ -1,12 +1,12 @@
 ---
 name: creative-studio-connector
-description: Unified connector between Antigravity and Storyblocks (Official MCP OAuth 2.1 PKCE + CIMD — LIVE), Freepik / Magnific (Official MCP https://mcp.magnific.com OAuth 2.1 PKCE + DCR — 236 tools for Freepik 250M+ stock search/download + AI video/image/audio/3D/Magnific upscale), Envato Elements (Official MCP OAuth + Guest Search), Google Flow / flow.google.com, and Artlist / artlist.io (Chrome Extension v1.1.0 + Windows Tray Companion + Google Drive auto-sync). Activate whenever the user asks to connect, search, license, download, upscale, or generate assets using Storyblocks, Freepik, Magnific, Envato Elements, Artlist (music, SFX, footage, templates), or Google Flow (Veo 3.1 / Omni 1.2 / Nano Banana), or pull auto-captured browser downloads from Antigravity_Creative_Bridge.
+description: Unified connector between Antigravity and Storyblocks (Official MCP OAuth 2.1 PKCE + CIMD — LIVE), Freepik / Magnific (Official MCP https://mcp.magnific.com OAuth 2.1 PKCE + DCR — LIVE, 326 tools for Freepik 250M+ stock search/download + AI video/image/audio/3D/Magnific upscale), Envato Elements (Official MCP OAuth + Guest Search), Google Flow / flow.google.com, and Artlist / artlist.io (Chrome Extension v1.1.0 + Windows Tray Companion + Google Drive auto-sync). Activate whenever the user asks to connect, search, license, download, upscale, or generate assets using Storyblocks, Freepik, Magnific, Envato Elements, Artlist (music, SFX, footage, templates), or Google Flow (Veo 3.1 / Omni 1.2 / Nano Banana), or pull auto-captured browser downloads from Antigravity_Creative_Bridge.
 ---
 # Antigravity Creative Studio Connector v1.2.0 (Storyblocks + Freepik/Magnific + Envato + Google Flow + Artlist)
 
 This skill connects **Antigravity** to all five creative platforms using the user's existing subscriptions:
 1. **Storyblocks — Official Remote MCP (LIVE)** (`https://mcp.storyblocks.com/mcp`, OAuth 2.1 PKCE + CIMD) — 19 production tools for direct cloud-to-cloud search and unwatermarked 4K video, image, music, and SFX downloads (`search_videos`, `search_images`, `search_audio`, `get_download_url`, etc.).
-2. **Freepik / Magnific — Official Remote MCP** (`https://mcp.magnific.com`, OAuth 2.1 PKCE + DCR, zero API key required) — **236 official tools** covering Freepik's 250M+ stock library (`stock_search`, `stock_get`, **`stock_download`** with automatic 3D-to-GLB conversion), AI video generation/extend/modify/relight/lip-sync/VFX/Topaz upscale, AI images (Mystic, Flux, Nano Banana Pro, Seedream) + Magnific 2x–16x upscale, AI audio/TTS/voice clone/music/SFX, 3D models/scenes, Brand Kits, and Spaces — all direct cloud-to-cloud (`0 MB` on user's PC).
+2. **Freepik / Magnific — Official Remote MCP (LIVE)** (`https://mcp.magnific.com`, OAuth 2.1 PKCE + DCR, zero API key required) — **326 official tools** covering Freepik's 250M+ stock library (`stock_search`, `stock_get`, **`stock_download`** with automatic 3D-to-GLB conversion), 51 AI video tools, 28 AI image/Magnific-upscale tools, 12 AI audio tools, 43 3D model/scene tools, Designs/Mockups, Brand Kits, and Spaces — all direct cloud-to-cloud (`0 MB` on user's PC).
 3. **Envato Elements — Official Remote MCP** (`https://app.envato.com/api/public/v1/mcp` OAuth + instant unauthenticated Guest Catalog Search at `https://mcp.envato.com/mcp`) + Chrome Extension download auto-sync.
 4. **Google Flow (`https://flow.google.com/`) & Artlist (`https://artlist.io/`) + Browser Auto-Sync Bridge** — bidirectional Google Drive (`Antigravity_Creative_Bridge`) ↔ Windows System Tray Companion (`127.0.0.1:48921`) ↔ Manifest V3 Chrome Extension (`v1.1.0`). Pushes Flow shot briefs + reference keyframes and Artlist/Envato/Storyblocks search jobs straight to the Chrome Side Panel, and auto-captures completed downloads straight back into Antigravity.
 
@@ -53,13 +53,15 @@ $CS storyblocks auth finish '<pasted_callback_url>'
 
 ---
 
-## 3. Freepik / Magnific Official MCP (`freepik` or alias `magnific` — 236 Tools)
+## 3. Freepik / Magnific Official MCP (`freepik` or alias `magnific` — LIVE, 326 Tools)
 
-Freepik rebranded its AI + Stock MCP platform under **Magnific** (`https://mcp.magnific.com`). Uses OAuth 2.1 PKCE + Dynamic Client Registration with the user's normal Freepik / Magnific login (no API key needed; shares account subscription & credits).
+Freepik runs its official AI + Stock MCP platform under **Magnific** (`https://mcp.magnific.com`). Uses OAuth 2.1 PKCE + Dynamic Client Registration with the user's normal Freepik / Magnific login (no API key needed; shares account subscription & credits).
 
 Sessions persist privately in Google Drive (`Antigravity_Creative_Bridge/_auth/freepik_oauth.json`) with `offline_access` auto-refresh.
 
-### Connect / Re-authenticate
+> **Important Credit Policy (Magnific MCP):** Relax mode does **not** apply through MCP/CLI — every AI generation and `stock_download` over MCP spends credits from the user's plan balance (e.g., ~40 credits/photo, ~150–600 credits/video). Always note credit usage (or preview with `stock_search` / `stock_get` / `simulate_*` first) before triggering paid generations or bulk downloads.
+
+### Connect / Re-authenticate (only if refresh token ever expires)
 ```bash
 $CS freepik auth start
 $CS freepik auth finish '<pasted_callback_url>'
@@ -68,18 +70,22 @@ $CS freepik auth status --verify
 
 ### Search & Download Freepik Stock or Run Magnific AI Tools (0 MB on user's PC)
 ```bash
-# Discover tools by keyword (236 total: stock, video, images, audio, 3d, upscale, account, etc.)
+# Discover tools by keyword (326 total: stock, video, images, audio, scene3d, models3d, designs, mockups, simulate, account)
 $CS freepik tools --filter stock
 $CS freepik tools --schema stock_search
 $CS freepik tools --schema stock_download
 
-# Check account balance & credits
+# Check account profile & credits (0 credits)
+$CS freepik call account_profile --args '{}'
 $CS freepik call account_balance --args '{}'
 
-# Search & directly download licensed Freepik stock assets
-$CS freepik call stock_search --args '{"term":"cinematic dark mountain aerial"}'
-$CS freepik call stock_download --args '{"id":"<item_id>"}'
-$CS freepik download "<returned_download_url>" --out /tmp/creative_studio/freepik --filename asset.jpg --archive-drive
+# Search & inspect Freepik stock (0 credits; content_type: photo|vector|illustration|psd|design|video|icon|3d)
+$CS freepik call stock_search --args '{"query":"cinematic dark mountain aerial","content_type":"video","orientation":"landscape"}'
+$CS freepik call stock_get --args '{"id":415907420}'
+
+# Licensed direct download (spends item creditCost; type: photo|vector|video|icon|psd|3d)
+$CS freepik call stock_download --args '{"id":415907420,"type":"photo"}'
+$CS freepik download "<returned_downloadUrl>" --out /tmp/creative_studio/freepik --filename asset.jpg --archive-drive
 ```
 
 ---
