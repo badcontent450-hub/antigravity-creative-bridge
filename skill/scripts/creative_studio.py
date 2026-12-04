@@ -48,7 +48,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -82,6 +82,7 @@ DRIVE_FOLDERS: Dict[str, str] = {
     "inbox_flow": "1Jaxm-fiOsBvwM99H99HbSv4mhDppTJIC",
     "inbox_storyblocks": "1_Oo9eWzlsNPnMZFe0QxYvqICNncNsjm4",
     "inbox_envato": "1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm",
+    "inbox_artlist": "1abk3gf7n-E9buZ_VyoVooRCzsqnQqD6A",
     "inbox_other": "1q4jBtHyEs-zA580OK3HcKYhJZWvCdUHs",
 }
 
@@ -899,6 +900,17 @@ def build_search_url(provider: str, query: str, category: str = "video") -> str:
         seg = cat_map.get(cat, "stock-video")
         return f"https://elements.envato.com/{seg}/{q_plus}"
 
+    if provider == "artlist":
+        if cat in ("sfx", "sound-effects", "sound_effects"):
+            return f"https://artlist.io/sfx/search?terms={q_plus}"
+        if cat in ("video", "footage", "stock-footage", "stock-video"):
+            return f"https://artlist.io/stock-footage/search?terms={q_plus}"
+        if cat in ("template", "templates", "video-templates"):
+            return f"https://artlist.io/video-templates/search?terms={q_plus}"
+        if cat in ("ai", "ai-video"):
+            return "https://artlist.io/ai/video-generator"
+        return f"https://artlist.io/royalty-free-music/search?terms={q_plus}"
+
     return "https://flow.google.com/"
 
 
@@ -1225,7 +1237,7 @@ def cmd_bridge_pick(args: argparse.Namespace) -> int:
 
 
 def _collect_inbox_entries(provider_filter: str) -> List[Dict[str, Any]]:
-    providers = ["flow", "storyblocks", "envato", "other"] if provider_filter == "all" else [provider_filter]
+    providers = ["flow", "storyblocks", "envato", "artlist", "other"] if provider_filter == "all" else [provider_filter]
     entries: List[Dict[str, Any]] = []
     for prov in providers:
         fid = DRIVE_FOLDERS.get(f"inbox_{prov}")
@@ -1488,8 +1500,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bs = s_br.add_parser("status", help="Check Windows Companion & Chrome Extension heartbeat")
     p_bs.set_defaults(func=lambda a: (print(json.dumps(_get_bridge_heartbeat(), indent=2)) or 0))
 
-    p_bsj = s_br.add_parser("search-job", help="Send a Storyblocks or Envato search job to Chrome Side Panel")
-    p_bsj.add_argument("--provider", required=True, choices=["storyblocks", "envato"])
+    p_bsj = s_br.add_parser("search-job", help="Send a Storyblocks, Envato, or Artlist search job to Chrome Side Panel")
+    p_bsj.add_argument("--provider", required=True, choices=["storyblocks", "envato", "artlist"])
     p_bsj.add_argument("--query", required=True)
     p_bsj.add_argument("--category", default="video")
     p_bsj.add_argument("--project", default="default")
@@ -1499,7 +1511,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bsj.set_defaults(func=cmd_bridge_search_job)
 
     p_bj = s_br.add_parser("jobs", help="List jobs in Creative Bridge queue")
-    p_bj.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato"])
+    p_bj.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "artlist"])
     p_bj.add_argument("--limit", type=int, default=25)
     p_bj.set_defaults(func=cmd_bridge_jobs)
 
@@ -1516,8 +1528,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bpick.add_argument("--note", default="Top pick from Antigravity")
     p_bpick.set_defaults(func=cmd_bridge_pick)
 
-    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Storyblocks / Envato")
-    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "other"])
+    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Storyblocks / Envato / Artlist")
+    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "artlist", "other"])
     p_bin.add_argument("--job-id", default="")
     p_bin.add_argument("--name", default="")
     p_bin.add_argument("--download-latest", action="store_true")
@@ -1528,7 +1540,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bw = s_br.add_parser("wait", help="Wait for an auto-captured Flow/Stock download for a specific job_id")
     p_bw.add_argument("job_id")
-    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "other"])
+    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "artlist", "other"])
     p_bw.add_argument("--timeout", type=float, default=300.0)
     p_bw.add_argument("--poll", type=float, default=2.5)
     p_bw.add_argument("--out", default="/tmp/creative_studio/inbox")

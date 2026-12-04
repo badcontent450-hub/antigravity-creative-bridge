@@ -13,15 +13,17 @@ const DEFAULT_SETTINGS = {
   captureFlow: true,
   captureStoryblocks: true,
   captureEnvato: true,
+  captureArtlist: true,
   driveInboxUrls: {
     root: "https://drive.google.com/drive/folders/1a2YKkci8zHWS09gUYJ846FuPe7cwpSfN",
     flow: "https://drive.google.com/drive/folders/1Jaxm-fiOsBvwM99H99HbSv4mhDppTJIC",
     storyblocks: "https://drive.google.com/drive/folders/1_Oo9eWzlsNPnMZFe0QxYvqICNncNsjm4",
     envato: "https://drive.google.com/drive/folders/1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm",
+    artlist: "https://drive.google.com/drive/folders/1abk3gf7n-E9buZ_VyoVooRCzsqnQqD6A",
   },
 };
 
-const MEDIA_EXT_RE = /\.(mp4|mov|webm|mkv|avi|m4v|png|jpg|jpeg|webp|gif|wav|mp3|m4a|aac|flac|ogg|zip|aep|mogrt|prproj|otf|ttf|pdf|svg|psd|ai)$/i;
+const MEDIA_EXT_RE = /\.(mp4|mov|webm|mkv|avi|m4v|png|jpg|jpeg|webp|gif|wav|mp3|m4a|aac|flac|ogg|zip|aep|mogrt|prproj|cube|look|otf|ttf|pdf|svg|psd|ai)$/i;
 
 let cachedBundledConfig = null;
 
@@ -49,7 +51,8 @@ async function getSettings() {
     captureFlow: s.captureFlow !== undefined ? s.captureFlow : true,
     captureStoryblocks: s.captureStoryblocks !== undefined ? s.captureStoryblocks : true,
     captureEnvato: s.captureEnvato !== undefined ? s.captureEnvato : true,
-    driveInboxUrls: bundled.drive_inbox_urls || DEFAULT_SETTINGS.driveInboxUrls,
+    captureArtlist: s.captureArtlist !== undefined ? s.captureArtlist : true,
+    driveInboxUrls: { ...DEFAULT_SETTINGS.driveInboxUrls, ...(bundled.drive_inbox_urls || {}) },
   };
 }
 
@@ -108,6 +111,15 @@ function detectProviderFromUrl(urlStr = "") {
     u.includes("envato-shoebox")
   ) {
     return "envato";
+  }
+  if (
+    u.includes("artlist.io") ||
+    u.includes("artgrid.io") ||
+    u.includes("motionarray") && false ||
+    u.includes("artlist-dev") ||
+    u.includes("cms-artifacts.artlist")
+  ) {
+    return "artlist";
   }
   return "";
 }
@@ -263,6 +275,7 @@ async function captureDownloadItem(downloadItem, forcedProvider = "", forcedJobI
     if (provider === "flow" && !settings.captureFlow) return null;
     if (provider === "storyblocks" && !settings.captureStoryblocks) return null;
     if (provider === "envato" && !settings.captureEnvato) return null;
+    if (provider === "artlist" && !settings.captureArtlist) return null;
   }
 
   const jobId = forcedJobId || activeJobByProvider[provider] || "";
@@ -354,6 +367,8 @@ async function initExtension() {
         "https://labs.google/*",
         "https://*.storyblocks.com/*",
         "https://elements.envato.com/*",
+        "https://artlist.io/*",
+        "https://*.artlist.io/*",
       ],
     });
     chrome.contextMenus.create({
@@ -365,6 +380,8 @@ async function initExtension() {
         "https://labs.google/*",
         "https://*.storyblocks.com/*",
         "https://elements.envato.com/*",
+        "https://artlist.io/*",
+        "https://*.artlist.io/*",
       ],
     });
   });
@@ -568,8 +585,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const tab = tabs[0];
           if (!tab) throw new Error("No active browser tab found.");
           const prov = detectProviderFromUrl(tab.url || "");
-          if (prov !== "storyblocks" && prov !== "envato") {
-            throw new Error("Open a Storyblocks or Envato Elements search tab first.");
+          if (prov !== "storyblocks" && prov !== "envato" && prov !== "artlist") {
+            throw new Error("Open a Storyblocks, Envato Elements, or Artlist tab first.");
           }
           const scan = await chrome.tabs.sendMessage(tab.id, { type: "SCAN_VISIBLE_ITEMS", limit: 24 });
           const { activeJobByProvider } = await getLastProviderContext();

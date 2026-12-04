@@ -118,9 +118,9 @@ body {
 
 .quick-launch {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  padding: 8px 12px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+  padding: 8px 10px;
   background: #0e1615;
   border-bottom: 1px solid var(--border);
 }
@@ -290,6 +290,11 @@ body {
   background: rgba(122, 226, 91, 0.14);
   color: #93ef74;
   border-color: rgba(122, 226, 91, 0.35);
+}
+.chip.art {
+  background: rgba(255, 198, 61, 0.15);
+  color: #ffcf56;
+  border-color: rgba(255, 198, 61, 0.42);
 }
 
 .prompt-box {

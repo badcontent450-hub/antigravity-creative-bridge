@@ -65,6 +65,7 @@ function Ensure-BridgeFolders {
         "inbox\flow",
         "inbox\storyblocks",
         "inbox\envato",
+        "inbox\artlist",
         "inbox\other"
     )) {
         $full = Join-Path $Root $sub
@@ -110,7 +111,7 @@ public class CreativeBridgeServer
 
     private static readonly Regex SafeIdRe = new Regex("^[A-Za-z0-9_-]{1,80}$", RegexOptions.Compiled);
     private static readonly HashSet<string> ValidProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "flow", "storyblocks", "envato", "other" };
+        { "flow", "storyblocks", "envato", "artlist", "other" };
 
     public CreativeBridgeServer(int port, string token, string bridgeRoot, string logPath)
     {

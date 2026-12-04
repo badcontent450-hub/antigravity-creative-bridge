@@ -78,8 +78,9 @@ function renderStatus() {
   $("#cfg-flow").checked = s.captureFlow !== false;
   $("#cfg-sb").checked = s.captureStoryblocks !== false;
   $("#cfg-env").checked = s.captureEnvato !== false;
+  $("#cfg-art").checked = s.captureArtlist !== false;
   $("#diag-text").textContent = state.health?.ok
-    ? `Companion v${state.health.version || "1.0.0"} online · Drive path: ${state.health.drive_path || "configured"}`
+    ? `Companion v${state.health.version || "1.1.0"} online · Drive path: ${state.health.drive_path || "configured"}`
     : `Local companion not reachable (${state.health?.error || "not started"}). Manual Prompt Fill & Drive links still work!`;
 }
 
@@ -144,22 +145,25 @@ function renderFlowJobs() {
 function renderStockJobs() {
   const container = $("#stock-list");
   const stockJobs = (state.jobs || []).filter(
-    (j) => (j.provider === "storyblocks" || j.provider === "envato") && j.status !== "done" && j.status !== "dismissed"
+    (j) =>
+      (j.provider === "storyblocks" || j.provider === "envato" || j.provider === "artlist") &&
+      j.status !== "done" &&
+      j.status !== "dismissed"
   );
   $("#badge-stock").textContent = String(stockJobs.length);
 
   if (!stockJobs.length) {
     container.innerHTML = `
       <div class="empty-state">
-        No queued Storyblocks / Envato browser jobs.<br /><br />
-        Browse either site normally — click <strong>Scan Open Tab → AG</strong> for Antigravity to review results, or click <strong>Download</strong> on any clip to auto-sync it straight to Antigravity.
+        No queued Storyblocks / Envato / Artlist browser jobs.<br /><br />
+        Browse any site normally — click <strong>Scan Tab → AG</strong> for Antigravity to review results, or click <strong>Download</strong> on any song, SFX, or clip to auto-sync it straight to Antigravity.
       </div>`;
     return;
   }
 
   container.innerHTML = stockJobs
     .map((j) => {
-      const pCls = j.provider === "storyblocks" ? "sb" : "env";
+      const pCls = j.provider === "storyblocks" ? "sb" : j.provider === "artlist" ? "art" : "env";
       const picks = Array.isArray(j.picks) ? j.picks : [];
       const picksHtml = picks
         .map(
@@ -208,7 +212,7 @@ function renderCaptures() {
     container.innerHTML = `
       <div class="empty-state">
         No auto-captured downloads yet.<br />
-        Download any clip/image/audio on Google Flow, Storyblocks, or Envato and it will automatically sync here!
+        Download any clip/image/audio on Google Flow, Storyblocks, Envato, or Artlist and it will automatically sync here!
       </div>`;
   } else {
     container.innerHTML = caps
@@ -254,8 +258,9 @@ function renderCaptures() {
           </div>
           <div class="row" style="margin-top: 6px;">
             <button class="btn small" data-action="push-dl" data-dl-id="${d.id}" data-provider="flow">→ Flow</button>
-            <button class="btn small" data-action="push-dl" data-dl-id="${d.id}" data-provider="storyblocks">→ Storyblocks</button>
+            <button class="btn small" data-action="push-dl" data-dl-id="${d.id}" data-provider="artlist">→ Artlist</button>
             <button class="btn small" data-action="push-dl" data-dl-id="${d.id}" data-provider="envato">→ Envato</button>
+            <button class="btn small" data-action="push-dl" data-dl-id="${d.id}" data-provider="storyblocks">→ SB</button>
           </div>
         </div>`
       )
@@ -362,6 +367,7 @@ $("#btn-save-settings").addEventListener("click", async () => {
       captureFlow: $("#cfg-flow").checked,
       captureStoryblocks: $("#cfg-sb").checked,
       captureEnvato: $("#cfg-env").checked,
+      captureArtlist: $("#cfg-art").checked,
     },
   });
   await loadState(false);

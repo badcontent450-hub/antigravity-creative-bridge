@@ -153,7 +153,7 @@ if (-not $token) {
 
 # Save config.json (for Companion)
 $cfgObj = @{
-    version = "1.0.0"
+    version = "1.1.0"
     port = 48921
     bridge_root = $bridgeRoot
     bridge_token = $token
@@ -171,6 +171,7 @@ $extCfgObj = @{
         flow = "https://drive.google.com/drive/folders/1Jaxm-fiOsBvwM99H99HbSv4mhDppTJIC"
         storyblocks = "https://drive.google.com/drive/folders/1_Oo9eWzlsNPnMZFe0QxYvqICNncNsjm4"
         envato = "https://drive.google.com/drive/folders/1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm"
+        artlist = "https://drive.google.com/drive/folders/1abk3gf7n-E9buZ_VyoVooRCzsqnQqD6A"
     }
 } | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText($extCfgPath, $extCfgObj, $utf8NoBom)

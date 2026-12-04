@@ -10,7 +10,11 @@
   window.__AG_STOCK_BRIDGE_LOADED__ = true;
 
   const host = window.location.hostname.toLowerCase();
-  const provider = host.includes("storyblocks") ? "storyblocks" : "envato";
+  const provider = host.includes("storyblocks")
+    ? "storyblocks"
+    : host.includes("artlist")
+    ? "artlist"
+    : "envato";
   let lastClickedItem = { url: window.location.href, title: document.title };
   let toastTimer = null;
 
@@ -43,6 +47,9 @@
       const p = u.pathname;
       if (provider === "storyblocks") {
         return /\/(video|audio|images)\/stock\/[^/]+/i.test(p);
+      }
+      if (provider === "artlist") {
+        return /\/(royalty-free-music\/song|sfx\/track|stock-footage\/clip|video-templates\/[^/]+|luts\/[^/]+)\/[^/]+/i.test(p);
       }
       // Envato Elements item pages end in -<6-8 uppercase alphanumeric ID>, e.g. /melting-glacier-VW7Q9EV
       if (provider === "envato") {
@@ -207,7 +214,7 @@
 
   function mountFloatingPill() {
     if (document.getElementById("ag-bridge-pill")) return;
-    const label = provider === "storyblocks" ? "Storyblocks" : "Envato";
+    const label = provider === "storyblocks" ? "Storyblocks" : provider === "artlist" ? "Artlist" : "Envato";
     const pill = document.createElement("div");
     pill.id = "ag-bridge-pill";
     pill.innerHTML = `

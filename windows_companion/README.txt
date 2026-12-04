@@ -1,12 +1,12 @@
 ====================================================================
-  Antigravity Creative Bridge (v1.0.0)
-  Connects Google Flow + Storyblocks + Envato Elements -> Antigravity
+  Antigravity Creative Bridge (v1.1.0)
+  Connects Google Flow + Storyblocks + Envato + Artlist -> Antigravity
 ====================================================================
 
 FAST 60-SECOND SETUP:
 1. Ensure Google Drive for Desktop is installed and signed into the
    same Google account connected to Antigravity
-   (https://www.google.com/drive/download/).
+   (https://www.google.com/drive/download/) with default "Stream files".
 2. Unzip this package anywhere and double-click "Install.bat".
    - No Administrator rights, Python, or Node.js required!
    - Installs the silent System Tray companion (mint "AG" icon).
@@ -25,13 +25,12 @@ HOW IT WORKS:
   click Generate, then click Download -> the finished video/image
   auto-syncs straight back to Antigravity in seconds!
 
-- STORYBLOCKS & ENVATO ELEMENTS:
-  1) Direct Official MCP inside Antigravity (zero clicks needed once
-     you complete the 1-click OAuth login links Antigravity provides!).
-  2) PLUS live Chrome auto-capture: whenever you browse Storyblocks or
-     Envato visually in Chrome and click Download, the extension
-     auto-syncs your licensed clip + source metadata straight into
-     Antigravity!
+- ARTLIST (https://artlist.io/), ENVATO ELEMENTS & STORYBLOCKS:
+  1) Storyblocks ALSO works 100% hands-free via Official MCP inside
+     Antigravity (0 MB on your PC).
+  2) Whenever you browse Artlist (music, SFX, footage, templates, AI),
+     Envato Elements, or Storyblocks in Chrome and click Download, the
+     extension auto-syncs your file + metadata straight into Antigravity!
 
 UNINSTALL:
 Double-click %LOCALAPPDATA%\AntigravityCreativeBridge\Uninstall.bat
