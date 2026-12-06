@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.3.0)
+Antigravity Creative Studio Connector CLI (v1.4.0)
 ===================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
-Unified 6-platform studio connector for Antigravity:
+Unified 8-platform studio connector for Antigravity:
 1. Storyblocks Official MCP (https://mcp.storyblocks.com/mcp)
    - Full OAuth 2.1 PKCE (S256) + Client ID Metadata Document (CIMD) + refresh_token
    - Direct search & download of pre-licensed 4K video, music, SFX, templates, images
@@ -17,10 +17,16 @@ Unified 6-platform studio connector for Antigravity:
    - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration via Adobe IMS + refresh_token
    - 23 official tools: accounts, workspaces, projects, folders, assets & direct media links,
      uploads, version stacks, timecoded comments, review share links, metadata, & audit logs
-4. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp)
+4. Framekit / Digisell Official MCP (https://framekit.ai/mcp — app.digisell.io)
+   - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
+   - Direct site/gallery/deck/store/video-review management via Framekit MCP
+5. Seamlift (https://seamlift.com/) Native Drive & Frame.io Sync
+   - Push rendered cuts straight into Antigravity_Creative_Bridge/Seamlift_Sync for
+     automatic Seamlift Google Drive folder version sync (or import via connected Frame.io V4)
+6. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp)
    - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
    - 37 official tools + instant unauthenticated Guest Catalog Search (https://mcp.envato.com/mcp)
-5. Google Flow (https://flow.google.com/) & Artlist (https://artlist.io/) Browser Companion Bridge
+7. Google Flow (https://flow.google.com/) & Artlist (https://artlist.io/) Browser Companion Bridge
    - Bidirectional Google Drive bridge <-> Windows Companion <-> Chrome Extension
    - Push Flow shot briefs + synced reference keyframes directly into Chrome Side Panel
    - 1-click prompt fill in flow.google.com; auto-captures completed downloads back to Antigravity
@@ -55,7 +61,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -83,6 +89,11 @@ FRAMEIO_PRM_URL = "https://mcp.frame.io/.well-known/oauth-protected-resource/v1/
 FRAMEIO_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18770/callback"
 FRAMEIO_DEFAULT_SCOPES = "openid AdobeID"
 
+FRAMEKIT_MCP_ENDPOINT = "https://framekit.ai/mcp"
+FRAMEKIT_PRM_URL = "https://framekit.ai/.well-known/oauth-protected-resource"
+FRAMEKIT_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18771/callback"
+FRAMEKIT_DEFAULT_SCOPES = "sites:read sites:write"
+
 # Local secure config directory
 CONFIG_DIR = Path.home() / ".config" / "antigravity-creative-studio"
 
@@ -102,6 +113,8 @@ DRIVE_FOLDERS: Dict[str, str] = {
     "inbox_artlist": "1abk3gf7n-E9buZ_VyoVooRCzsqnQqD6A",
     "inbox_freepik": "1ikW_wtvmBLBu02huV1iLfP0HcSQa1IGK",
     "inbox_frameio": "16Iot6rrSavTjnYobml6V1VAQ2GojaAiT",
+    "inbox_framekit": "1lEc-k4WSulIkarRReRmHTBS6iuoB9GUq",
+    "seamlift_sync": "1gzWqKXKNeb4mzQEXsyqb1fhwTSmOdi9J",
     "inbox_other": "1q4jBtHyEs-zA580OK3HcKYhJZWvCdUHs",
 }
 
@@ -940,6 +953,16 @@ FRAMEIO_PROVIDER = OAuthMCPProvider(
     force_scopes=True,
 )
 
+FRAMEKIT_PROVIDER = OAuthMCPProvider(
+    name="framekit",
+    mcp_endpoint=FRAMEKIT_MCP_ENDPOINT,
+    prm_url=FRAMEKIT_PRM_URL,
+    default_redirect_uri=FRAMEKIT_DEFAULT_REDIRECT_URI,
+    default_scopes=FRAMEKIT_DEFAULT_SCOPES,
+    use_cimd=False,
+    force_scopes=True,
+)
+
 
 # ---------------------------------------------------------------------------
 # Search URL Builders (for Chrome Browser Companion)
@@ -1160,6 +1183,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     sb_status = _safe_provider_status(STORYBLOCKS_PROVIDER, verify=args.verify)
     fp_status = _safe_provider_status(FREEPIK_PROVIDER, verify=args.verify)
     fio_status = _safe_provider_status(FRAMEIO_PROVIDER, verify=args.verify)
+    fk_status = _safe_provider_status(FRAMEKIT_PROVIDER, verify=args.verify)
     bridge_hb = _get_bridge_heartbeat()
 
     out = {
@@ -1168,6 +1192,13 @@ def cmd_status(args: argparse.Namespace) -> int:
         "storyblocks_mcp": sb_status,
         "freepik_mcp": fp_status,
         "frameio_mcp": fio_status,
+        "framekit_digisell_mcp": fk_status,
+        "seamlift_drive_sync": {
+            "status": "ready_via_google_drive",
+            "folder_name": "Antigravity_Creative_Bridge/Seamlift_Sync",
+            "folder_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS['seamlift_sync']}",
+            "note": "Link this Drive folder inside Seamlift so cuts pushed via `seamlift push` auto-arrive as new review versions.",
+        },
         "envato_mcp": {
             **env_status,
             "guest_search_available": True,
@@ -1176,6 +1207,31 @@ def cmd_status(args: argparse.Namespace) -> int:
         "google_flow_chrome_bridge": bridge_hb,
     }
     print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_seamlift_push(args: argparse.Namespace) -> int:
+    src = Path(args.file)
+    if not src.is_file():
+        raise RuntimeError(f"File not found: {src}")
+    target_folder_id = DRIVE_FOLDERS["seamlift_sync"]
+    if args.subfolder:
+        target_folder_id = drive_mkdir(args.subfolder, target_folder_id)
+    fname = args.filename or src.name
+    fid = drive_upsert_file(target_folder_id, fname, src.read_bytes())
+    print(
+        json.dumps(
+            {
+                "status": "uploaded_to_seamlift_sync",
+                "filename": fname,
+                "size_bytes": src.stat().st_size,
+                "sha256": sha256_file(src),
+                "drive_file_id": fid,
+                "drive_folder_url": f"https://drive.google.com/drive/folders/{target_folder_id}",
+            },
+            indent=2,
+        )
+    )
     return 0
 
 
@@ -1576,19 +1632,29 @@ def add_mcp_provider_subparser(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Storyblocks + Freepik/Magnific + Frame.io V4 + Envato + Google Flow + Artlist)")
+    p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Storyblocks + Freepik/Magnific + Frame.io V4 + Framekit/Digisell + Seamlift + Envato + Google Flow + Artlist)")
     sub = p.add_subparsers(dest="group", required=True)
 
     # unified status
-    p_st = sub.add_parser("status", help="Show live connection status across Storyblocks, Freepik/Magnific, Frame.io V4, Envato, and Google Flow/Artlist Bridge")
+    p_st = sub.add_parser("status", help="Show live connection status across all studio MCPs and Drive/Chrome bridges")
     p_st.add_argument("--verify", action="store_true")
     p_st.set_defaults(func=cmd_status)
 
-    # Storyblocks, Freepik/Magnific, Frame.io V4 & Envato Official MCPs
+    # Official Remote MCPs
     add_mcp_provider_subparser(sub, "storyblocks", STORYBLOCKS_PROVIDER, "inbox_storyblocks", with_guest=False)
     add_mcp_provider_subparser(sub, "freepik", FREEPIK_PROVIDER, "inbox_freepik", with_guest=False, aliases=["magnific"])
     add_mcp_provider_subparser(sub, "frameio", FRAMEIO_PROVIDER, "inbox_frameio", with_guest=False, aliases=["frame"])
+    add_mcp_provider_subparser(sub, "framekit", FRAMEKIT_PROVIDER, "inbox_framekit", with_guest=False, aliases=["digisell"])
     add_mcp_provider_subparser(sub, "envato", ENVATO_PROVIDER, "inbox_envato", with_guest=True)
+
+    # Seamlift Native Drive Sync
+    p_sl = sub.add_parser("seamlift", help="Seamlift (seamlift.com) native Google Drive folder sync commands")
+    s_sl = p_sl.add_subparsers(dest="seamlift_cmd", required=True)
+    p_slp = s_sl.add_parser("push", help="Upload a cut to Antigravity_Creative_Bridge/Seamlift_Sync for Seamlift auto-version sync")
+    p_slp.add_argument("file", help="Local video/media file path to upload")
+    p_slp.add_argument("--subfolder", default="", help="Optional project subfolder inside Seamlift_Sync")
+    p_slp.add_argument("--filename", default="", help="Optional target filename override")
+    p_slp.set_defaults(func=cmd_seamlift_push)
 
     # Google Flow Bridge
     p_flow = sub.add_parser("flow", help="Google Flow (flow.google.com) Chrome Bridge commands")
@@ -1647,8 +1713,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bpick.add_argument("--note", default="Top pick from Antigravity")
     p_bpick.set_defaults(func=cmd_bridge_pick)
 
-    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Storyblocks / Freepik / Frame.io / Envato / Artlist")
-    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "envato", "artlist", "other"])
+    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Storyblocks / Freepik / Frame.io / Framekit / Envato / Artlist")
+    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "framekit", "envato", "artlist", "other"])
     p_bin.add_argument("--job-id", default="")
     p_bin.add_argument("--name", default="")
     p_bin.add_argument("--download-latest", action="store_true")
@@ -1659,7 +1725,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bw = s_br.add_parser("wait", help="Wait for an auto-captured Flow/Stock download for a specific job_id")
     p_bw.add_argument("job_id")
-    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "envato", "artlist", "other"])
+    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "framekit", "envato", "artlist", "other"])
     p_bw.add_argument("--timeout", type=float, default=300.0)
     p_bw.add_argument("--poll", type=float, default=2.5)
     p_bw.add_argument("--out", default="/tmp/creative_studio/inbox")
