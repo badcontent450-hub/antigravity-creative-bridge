@@ -484,15 +484,19 @@ class OAuthMCPProvider:
         raise RuntimeError(f"{self.name} Dynamic Client Registration failed (HTTP {last_status}): {last_data}")
 
     def load_session(self, sync_drive: bool = True) -> Optional[Dict[str, Any]]:
-        sess = read_json_if_exists(self.local_session_path)
-        if sess:
-            return sess
+        local = read_json_if_exists(self.local_session_path)
+        now = int(time.time())
+        if local and local.get("access_token") and int(local.get("expires_at", 0)) > now + 120:
+            return local
         if sync_drive:
-            sess = drive_read_json(DRIVE_FOLDERS["auth"], self.drive_session_name)
-            if sess:
-                write_secure_json(self.local_session_path, sess)
-                return sess
-        return None
+            remote = drive_read_json(DRIVE_FOLDERS["auth"], self.drive_session_name)
+            if remote and remote.get("access_token"):
+                local_exp = int((local or {}).get("expires_at", 0))
+                remote_exp = int(remote.get("expires_at", 0))
+                if not local or remote_exp >= local_exp or remote.get("refresh_token") != local.get("refresh_token"):
+                    write_secure_json(self.local_session_path, remote)
+                    return remote
+        return local
 
     def save_session(self, sess: Dict[str, Any], sync_drive: bool = True) -> None:
         write_secure_json(self.local_session_path, sess)
@@ -676,7 +680,7 @@ class OAuthMCPProvider:
             "drive_persistence": drive_available(),
         }
 
-    def refresh_token(self, sess: Dict[str, Any]) -> Dict[str, Any]:
+    def refresh_token(self, sess: Dict[str, Any], allow_drive_resync: bool = True) -> Dict[str, Any]:
         rt = sess.get("refresh_token")
         if not rt:
             raise RuntimeError(f"No refresh_token stored for {self.name}. Run `{self.name} auth start` to sign in again.")
@@ -690,6 +694,16 @@ class OAuthMCPProvider:
             form["client_secret"] = sess["client_secret"]
         status, _, data = http_json(sess["token_endpoint"], method="POST", form_body=form, timeout=25.0)
         if status != 200 or not isinstance(data, dict) or not data.get("access_token"):
+            if allow_drive_resync and drive_available():
+                remote = drive_read_json(DRIVE_FOLDERS["auth"], self.drive_session_name)
+                if remote and remote.get("access_token"):
+                    now_chk = int(time.time())
+                    if int(remote.get("expires_at", 0)) > now_chk + 60:
+                        write_secure_json(self.local_session_path, remote)
+                        return remote
+                    if remote.get("refresh_token") and remote.get("refresh_token") != rt:
+                        write_secure_json(self.local_session_path, remote)
+                        return self.refresh_token(remote, allow_drive_resync=False)
             raise RuntimeError(
                 f"{self.name} token refresh failed (HTTP {status}): {data}. Run `{self.name} auth start` to reconnect."
             )
@@ -1128,11 +1142,24 @@ def _get_bridge_heartbeat() -> Dict[str, Any]:
     return data
 
 
+def _safe_provider_status(provider: OAuthMCPProvider, verify: bool = False) -> Dict[str, Any]:
+    try:
+        _, st = _handle_provider_auth_status(provider, verify=verify)
+        return st
+    except Exception as exc:
+        return {
+            "provider": provider.name,
+            "status": "error",
+            "mcp_endpoint": provider.mcp_endpoint,
+            "error": str(exc),
+        }
+
+
 def cmd_status(args: argparse.Namespace) -> int:
-    _, env_status = _handle_provider_auth_status(ENVATO_PROVIDER, verify=args.verify)
-    _, sb_status = _handle_provider_auth_status(STORYBLOCKS_PROVIDER, verify=args.verify)
-    _, fp_status = _handle_provider_auth_status(FREEPIK_PROVIDER, verify=args.verify)
-    _, fio_status = _handle_provider_auth_status(FRAMEIO_PROVIDER, verify=args.verify)
+    env_status = _safe_provider_status(ENVATO_PROVIDER, verify=args.verify)
+    sb_status = _safe_provider_status(STORYBLOCKS_PROVIDER, verify=args.verify)
+    fp_status = _safe_provider_status(FREEPIK_PROVIDER, verify=args.verify)
+    fio_status = _safe_provider_status(FRAMEIO_PROVIDER, verify=args.verify)
     bridge_hb = _get_bridge_heartbeat()
 
     out = {
