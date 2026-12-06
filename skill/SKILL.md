@@ -1,6 +1,6 @@
 ---
 name: creative-studio-connector
-description: Unified connector between Antigravity and Storyblocks (Official MCP OAuth 2.1 PKCE + CIMD — LIVE), Freepik / Magnific (Official MCP https://mcp.magnific.com OAuth 2.1 PKCE + DCR — LIVE, 326 tools), Frame.io V4 (Official Adobe MCP https://mcp.frame.io/v1/mcp OAuth 2.1 PKCE + DCR — LIVE, 23 tools), Framekit / Digisell (Official MCP https://framekit.ai/mcp for app.digisell.io OAuth 2.1 PKCE + DCR), Seamlift (seamlift.com native Google Drive auto-version sync via Antigravity_Creative_Bridge/Seamlift_Sync + Frame.io import), Envato Elements (Official MCP OAuth + Guest Search), Google Flow / flow.google.com, and Artlist / artlist.io (Chrome Extension v1.1.0 + Windows Tray Companion + Google Drive auto-sync). Activate whenever the user asks to connect, search, license, download, upload, review, comment, upscale, build sites/decks/galleries, or generate assets using Storyblocks, Freepik, Magnific, Frame.io, Framekit, Digisell, Seamlift, Envato Elements, Artlist, or Google Flow.
+description: Unified connector between Antigravity and Storyblocks (Official MCP OAuth 2.1 PKCE + CIMD — LIVE, 19 tools), Freepik / Magnific (Official MCP https://mcp.magnific.com OAuth 2.1 PKCE + DCR — LIVE, 326 tools), Frame.io V4 (Official Adobe MCP https://mcp.frame.io/v1/mcp OAuth 2.1 PKCE + DCR — LIVE, 23 tools), Framekit / Digisell (Official MCP https://framekit.ai/mcp for app.digisell.io OAuth 2.1 PKCE + DCR — LIVE, 130 tools), Seamlift (seamlift.com native Google Drive auto-version sync via Antigravity_Creative_Bridge/Seamlift_Sync + Frame.io import), Envato Elements (Official MCP OAuth + Guest Search), Google Flow / flow.google.com, and Artlist / artlist.io (Chrome Extension v1.1.0 + Windows Tray Companion + Google Drive auto-sync). Activate whenever the user asks to connect, search, license, download, upload, review, comment, upscale, build sites/decks/galleries, or generate assets using Storyblocks, Freepik, Magnific, Frame.io, Framekit, Digisell, Seamlift, Envato Elements, Artlist, or Google Flow.
 ---
 # Antigravity Creative Studio Connector v1.4.0 (Storyblocks + Freepik/Magnific + Frame.io V4 + Framekit/Digisell + Seamlift + Envato + Google Flow + Artlist)
 
@@ -8,7 +8,7 @@ This skill connects **Antigravity** to all studio platforms using the user's exi
 1. **Storyblocks — Official Remote MCP (LIVE)** (`https://mcp.storyblocks.com/mcp`, OAuth 2.1 PKCE + CIMD) — 19 production tools for direct cloud-to-cloud search and unwatermarked 4K video, image, music, and SFX downloads (`search_videos`, `search_images`, `search_audio`, `get_download_url`, etc.).
 2. **Freepik / Magnific — Official Remote MCP (LIVE)** (`https://mcp.magnific.com`, OAuth 2.1 PKCE + DCR, zero API key required) — **326 official tools** covering Freepik's 250M+ stock library (`stock_search`, `stock_get`, **`stock_download`** with automatic 3D-to-GLB conversion), 51 AI video tools, 28 AI image/Magnific-upscale tools, 12 AI audio tools, 43 3D model/scene tools, Designs/Mockups, Brand Kits, and Spaces — all direct cloud-to-cloud (`0 MB` on user's PC).
 3. **Frame.io V4 — Official Remote MCP (LIVE)** (`https://mcp.frame.io/v1/mcp`, OAuth 2.1 PKCE + DCR via Adobe IMS) — **23 official tools** covering accounts, workspaces, projects, folders, assets & direct media download links (`read_assets`), uploads (`upload_media`, `get_upload_status`), version stacks (`manage_versions`), timecoded review comments (`read_comments`, `write_comments`), review share links (`read_shares`, `manage_shares`, `manage_reviewers`), custom metadata, members, and audit logs.
-4. **Framekit / Digisell (`app.digisell.io` / `framekit.ai`) — Official Remote MCP** (`https://framekit.ai/mcp`, OAuth 2.1 PKCE + DCR) — direct cloud-to-cloud management of Framekit/Digisell websites, client galleries, pitch decks/slides, digital store/orders, and creative assets (`sites:read`, `sites:write`).
+4. **Framekit / Digisell (`app.digisell.io` / `framekit.ai`) — Official Remote MCP (LIVE)** (`https://framekit.ai/mcp`, OAuth 2.1 PKCE + DCR) — **130 official tools** covering **video reviews** (`listReviews`, `getReview`, `getReviewComments`, `createReview`, `addReviewVideos`, `addReviewComment`, `publishReview`, `shareReview`), **client galleries** (`listGalleries`, `createGallery`, `addGalleryPhotos`, `shareGallery`, watermarks), **websites**, **pitch decks/slides**, **blog posts/translations**, and **digital store/Stripe/orders/discounts** (`sites:read`, `sites:write`).
 5. **Seamlift (`seamlift.com`) — Native Cloud-to-Cloud Google Drive Folder Sync + Frame.io Import** — Seamlift has no public developer API or MCP server yet, so Antigravity pushes rendered cuts directly to `Antigravity_Creative_Bridge/Seamlift_Sync` (`seamlift push <file>`), which Seamlift's native Google Drive folder sync automatically ingests as new video review versions (or pushes via connected Frame.io V4 for Seamlift's native Frame.io importer).
 6. **Envato Elements — Official Remote MCP** (`https://app.envato.com/api/public/v1/mcp` OAuth + instant unauthenticated Guest Catalog Search at `https://mcp.envato.com/mcp`) + Chrome Extension download auto-sync.
 7. **Google Flow (`https://flow.google.com/`) & Artlist (`https://artlist.io/`) + Browser Auto-Sync Bridge** — bidirectional Google Drive (`Antigravity_Creative_Bridge`) ↔ Windows System Tray Companion (`127.0.0.1:48921`) ↔ Manifest V3 Chrome Extension (`v1.1.0`).
@@ -85,16 +85,17 @@ $CS frameio download "<media_link_url>" --out /tmp/creative_studio/frameio --fil
 
 ---
 
-## 5. Framekit / Digisell Official MCP (`framekit` or alias `digisell`)
+## 5. Framekit / Digisell Official MCP (`framekit` or alias `digisell` — LIVE, 130 Tools)
 
 `app.digisell.io` is Framekit (`https://framekit.ai/`), which runs an official Remote MCP server at `https://framekit.ai/mcp` (OAuth 2.1 PKCE + DCR, scopes `sites:read sites:write`, auto-refresh persisted in Drive `_auth/framekit_oauth.json`).
 
 ```bash
-$CS framekit auth start
-$CS framekit auth finish '<pasted_callback_url>'
-$CS framekit auth status --verify
-$CS framekit tools
-$CS framekit call <tool_name> --args '{}'
+$CS framekit tools --filter Review
+$CS framekit call whoami --args '{}'
+$CS framekit call listReviews --args '{}'
+$CS framekit call getReviewComments --args '{"reviewId":"<id>"}'
+$CS framekit call listGalleries --args '{}'
+$CS framekit call listSites --args '{}'
 ```
 
 ---
