@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.2.0)
+Antigravity Creative Studio Connector CLI (v1.3.0)
 ===================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
-Unified 5-platform studio connector for Antigravity:
+Unified 6-platform studio connector for Antigravity:
 1. Storyblocks Official MCP (https://mcp.storyblocks.com/mcp)
    - Full OAuth 2.1 PKCE (S256) + Client ID Metadata Document (CIMD) + refresh_token
    - Direct search & download of pre-licensed 4K video, music, SFX, templates, images
 2. Freepik / Magnific Official MCP (https://mcp.magnific.com)
    - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
-   - 236 official tools: Freepik 250M+ stock search & direct licensed download (stock_search,
+   - 326 official tools: Freepik 250M+ stock search & direct licensed download (stock_search,
      stock_download), AI video/image/audio/3D generation, Magnific 2x-16x upscale, lip-sync,
      relighting, VFX, and Spaces — zero API key required (uses user's Freepik/Magnific plan)
-3. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp)
+3. Frame.io V4 Official MCP (https://mcp.frame.io/v1/mcp)
+   - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration via Adobe IMS + refresh_token
+   - 23 official tools: accounts, workspaces, projects, folders, assets & direct media links,
+     uploads, version stacks, timecoded comments, review share links, metadata, & audit logs
+4. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp)
    - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
    - 37 official tools + instant unauthenticated Guest Catalog Search (https://mcp.envato.com/mcp)
-4. Google Flow (https://flow.google.com/) & Artlist (https://artlist.io/) Browser Companion Bridge
+5. Google Flow (https://flow.google.com/) & Artlist (https://artlist.io/) Browser Companion Bridge
    - Bidirectional Google Drive bridge <-> Windows Companion <-> Chrome Extension
    - Push Flow shot briefs + synced reference keyframes directly into Chrome Side Panel
    - 1-click prompt fill in flow.google.com; auto-captures completed downloads back to Antigravity
@@ -51,7 +55,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -74,6 +78,11 @@ FREEPIK_PRM_URL = "https://mcp.magnific.com/.well-known/oauth-protected-resource
 FREEPIK_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18769/callback"
 FREEPIK_DEFAULT_SCOPES = "openid profile email offline_access mcp:custom-audience"
 
+FRAMEIO_MCP_ENDPOINT = "https://mcp.frame.io/v1/mcp"
+FRAMEIO_PRM_URL = "https://mcp.frame.io/.well-known/oauth-protected-resource/v1/mcp"
+FRAMEIO_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18770/callback"
+FRAMEIO_DEFAULT_SCOPES = "openid AdobeID"
+
 # Local secure config directory
 CONFIG_DIR = Path.home() / ".config" / "antigravity-creative-studio"
 
@@ -92,6 +101,7 @@ DRIVE_FOLDERS: Dict[str, str] = {
     "inbox_envato": "1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm",
     "inbox_artlist": "1abk3gf7n-E9buZ_VyoVooRCzsqnQqD6A",
     "inbox_freepik": "1ikW_wtvmBLBu02huV1iLfP0HcSQa1IGK",
+    "inbox_frameio": "16Iot6rrSavTjnYobml6V1VAQ2GojaAiT",
     "inbox_other": "1q4jBtHyEs-zA580OK3HcKYhJZWvCdUHs",
 }
 
@@ -447,18 +457,31 @@ class OAuthMCPProvider:
             "scopes": scopes or self.default_scopes,
         }
 
-    def register_dcr_client(self, registration_endpoint: str, redirect_uri: str, client_name: str) -> Dict[str, Any]:
-        payload = {
-            "client_name": client_name,
-            "redirect_uris": [redirect_uri],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"],
-            "token_endpoint_auth_method": "none",
-        }
-        status, _, data = http_json(registration_endpoint, method="POST", json_body=payload, timeout=20.0)
-        if status not in (200, 201) or not isinstance(data, dict) or not data.get("client_id"):
-            raise RuntimeError(f"{self.name} Dynamic Client Registration failed (HTTP {status}): {data}")
-        return data
+    def register_dcr_client(
+        self,
+        registration_endpoint: str,
+        redirect_uri: str,
+        client_name: str,
+        preferred_auth_method: str = "none",
+    ) -> Dict[str, Any]:
+        methods = [preferred_auth_method]
+        if preferred_auth_method != "client_secret_post":
+            methods.append("client_secret_post")
+        last_status = 0
+        last_data: Any = None
+        for auth_method in methods:
+            payload = {
+                "client_name": client_name,
+                "redirect_uris": [redirect_uri],
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+                "token_endpoint_auth_method": auth_method,
+            }
+            status, _, data = http_json(registration_endpoint, method="POST", json_body=payload, timeout=20.0)
+            if status in (200, 201) and isinstance(data, dict) and data.get("client_id"):
+                return data
+            last_status, last_data = status, data
+        raise RuntimeError(f"{self.name} Dynamic Client Registration failed (HTTP {last_status}): {last_data}")
 
     def load_session(self, sync_drive: bool = True) -> Optional[Dict[str, Any]]:
         sess = read_json_if_exists(self.local_session_path)
@@ -498,6 +521,7 @@ class OAuthMCPProvider:
         meta = self.discover_oauth()
         redir = redirect_uri or self.default_redirect_uri
         cid = client_id.strip()
+        csec = ""
 
         if not cid:
             if self.use_cimd or (meta.get("client_id_metadata_document_supported") and not meta.get("registration_endpoint")):
@@ -508,12 +532,14 @@ class OAuthMCPProvider:
                 existing = self.load_session(sync_drive=True)
                 if existing and existing.get("client_id") and existing.get("redirect_uri") == redir:
                     cid = existing["client_id"]
+                    csec = existing.get("client_secret") or ""
                 else:
                     reg_ep = meta.get("registration_endpoint")
                     if not reg_ep:
                         raise RuntimeError(f"{self.name} OAuth server does not advertise registration_endpoint.")
                     dcr = self.register_dcr_client(reg_ep, redir, client_name)
                     cid = dcr["client_id"]
+                    csec = dcr.get("client_secret") or ""
 
         verifier, challenge = pkce_pair()
         state = b64url(secrets.token_bytes(24))
@@ -534,6 +560,7 @@ class OAuthMCPProvider:
             "provider": self.name,
             "created_utc": utc_now_iso(),
             "client_id": cid,
+            "client_secret": csec or None,
             "redirect_uri": redir,
             "code_verifier": verifier,
             "state": state,
@@ -604,6 +631,8 @@ class OAuthMCPProvider:
             "code_verifier": pending["code_verifier"],
             "resource": pending["resource"],
         }
+        if pending.get("client_secret"):
+            form["client_secret"] = pending["client_secret"]
         status, _, data = http_json(pending["token_endpoint"], method="POST", form_body=form, timeout=25.0)
         if status != 200 or not isinstance(data, dict) or not data.get("access_token"):
             raise RuntimeError(f"{self.name} token exchange failed (HTTP {status}): {data}")
@@ -614,6 +643,7 @@ class OAuthMCPProvider:
             "provider": self.name,
             "authenticated_utc": utc_now_iso(),
             "client_id": pending["client_id"],
+            "client_secret": pending.get("client_secret"),
             "redirect_uri": pending["redirect_uri"],
             "issuer": pending["issuer"],
             "token_endpoint": pending["token_endpoint"],
@@ -656,6 +686,8 @@ class OAuthMCPProvider:
             "refresh_token": rt,
             "resource": sess.get("resource", self.mcp_endpoint),
         }
+        if sess.get("client_secret"):
+            form["client_secret"] = sess["client_secret"]
         status, _, data = http_json(sess["token_endpoint"], method="POST", form_body=form, timeout=25.0)
         if status != 200 or not isinstance(data, dict) or not data.get("access_token"):
             raise RuntimeError(
@@ -884,6 +916,16 @@ FREEPIK_PROVIDER = OAuthMCPProvider(
     force_scopes=True,
 )
 
+FRAMEIO_PROVIDER = OAuthMCPProvider(
+    name="frameio",
+    mcp_endpoint=FRAMEIO_MCP_ENDPOINT,
+    prm_url=FRAMEIO_PRM_URL,
+    default_redirect_uri=FRAMEIO_DEFAULT_REDIRECT_URI,
+    default_scopes=FRAMEIO_DEFAULT_SCOPES,
+    use_cimd=False,
+    force_scopes=True,
+)
+
 
 # ---------------------------------------------------------------------------
 # Search URL Builders (for Chrome Browser Companion)
@@ -1090,6 +1132,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     _, env_status = _handle_provider_auth_status(ENVATO_PROVIDER, verify=args.verify)
     _, sb_status = _handle_provider_auth_status(STORYBLOCKS_PROVIDER, verify=args.verify)
     _, fp_status = _handle_provider_auth_status(FREEPIK_PROVIDER, verify=args.verify)
+    _, fio_status = _handle_provider_auth_status(FRAMEIO_PROVIDER, verify=args.verify)
     bridge_hb = _get_bridge_heartbeat()
 
     out = {
@@ -1097,6 +1140,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "bridge_root_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS['root']}",
         "storyblocks_mcp": sb_status,
         "freepik_mcp": fp_status,
+        "frameio_mcp": fio_status,
         "envato_mcp": {
             **env_status,
             "guest_search_available": True,
@@ -1276,7 +1320,7 @@ def cmd_bridge_pick(args: argparse.Namespace) -> int:
 
 
 def _collect_inbox_entries(provider_filter: str) -> List[Dict[str, Any]]:
-    providers = ["flow", "storyblocks", "freepik", "envato", "artlist", "other"] if provider_filter == "all" else [provider_filter]
+    providers = ["flow", "storyblocks", "freepik", "frameio", "envato", "artlist", "other"] if provider_filter == "all" else [provider_filter]
     entries: List[Dict[str, Any]] = []
     for prov in providers:
         fid = DRIVE_FOLDERS.get(f"inbox_{prov}")
@@ -1505,17 +1549,18 @@ def add_mcp_provider_subparser(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Storyblocks + Freepik/Magnific + Envato + Google Flow + Artlist)")
+    p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Storyblocks + Freepik/Magnific + Frame.io V4 + Envato + Google Flow + Artlist)")
     sub = p.add_subparsers(dest="group", required=True)
 
     # unified status
-    p_st = sub.add_parser("status", help="Show live connection status across Storyblocks, Freepik/Magnific, Envato, and Google Flow/Artlist Bridge")
+    p_st = sub.add_parser("status", help="Show live connection status across Storyblocks, Freepik/Magnific, Frame.io V4, Envato, and Google Flow/Artlist Bridge")
     p_st.add_argument("--verify", action="store_true")
     p_st.set_defaults(func=cmd_status)
 
-    # Storyblocks, Freepik/Magnific & Envato Official MCPs
+    # Storyblocks, Freepik/Magnific, Frame.io V4 & Envato Official MCPs
     add_mcp_provider_subparser(sub, "storyblocks", STORYBLOCKS_PROVIDER, "inbox_storyblocks", with_guest=False)
     add_mcp_provider_subparser(sub, "freepik", FREEPIK_PROVIDER, "inbox_freepik", with_guest=False, aliases=["magnific"])
+    add_mcp_provider_subparser(sub, "frameio", FRAMEIO_PROVIDER, "inbox_frameio", with_guest=False, aliases=["frame"])
     add_mcp_provider_subparser(sub, "envato", ENVATO_PROVIDER, "inbox_envato", with_guest=True)
 
     # Google Flow Bridge
@@ -1575,8 +1620,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bpick.add_argument("--note", default="Top pick from Antigravity")
     p_bpick.set_defaults(func=cmd_bridge_pick)
 
-    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Storyblocks / Freepik / Envato / Artlist")
-    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "envato", "artlist", "other"])
+    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Storyblocks / Freepik / Frame.io / Envato / Artlist")
+    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "envato", "artlist", "other"])
     p_bin.add_argument("--job-id", default="")
     p_bin.add_argument("--name", default="")
     p_bin.add_argument("--download-latest", action="store_true")
@@ -1587,7 +1632,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bw = s_br.add_parser("wait", help="Wait for an auto-captured Flow/Stock download for a specific job_id")
     p_bw.add_argument("job_id")
-    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "envato", "artlist", "other"])
+    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "envato", "artlist", "other"])
     p_bw.add_argument("--timeout", type=float, default=300.0)
     p_bw.add_argument("--poll", type=float, default=2.5)
     p_bw.add_argument("--out", default="/tmp/creative_studio/inbox")
