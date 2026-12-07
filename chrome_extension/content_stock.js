@@ -14,6 +14,8 @@
     ? "storyblocks"
     : host.includes("motionarray")
     ? "motionarray"
+    : host.includes("istockphoto")
+    ? "istock"
     : host.includes("artlist")
     ? "artlist"
     : "envato";
@@ -56,6 +58,10 @@
       if (provider === "motionarray") {
         // Motion Array item pages: /<category>/<slug>-<numeric-id>/
         return /^\/(stock-video|stock-motion-graphics|after-effects-templates|after-effects-presets|premiere-pro-templates|premiere-pro-presets|motion-graphics-templates|premiere-rush-templates|davinci-resolve-templates|davinci-resolve-macros|final-cut-pro-templates|royalty-free-music|sound-effects|stock-photos|graphics|luts|plugins|fonts)\/[^/]+-\d{3,}\/?$/i.test(p);
+      }
+      if (provider === "istock") {
+        // iStock item pages (English + localized prefixes): /photo/<slug>-gm<id>-<id>
+        return /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(photo|video|vector|illustration|foto|vektor|ilustracion)\/[^/]+-gm\d+-\d+\/?$/i.test(p);
       }
       // Envato Elements item pages end in -<6-8 uppercase alphanumeric ID>, e.g. /melting-glacier-VW7Q9EV
       if (provider === "envato") {
@@ -225,6 +231,8 @@
         ? "Storyblocks"
         : provider === "motionarray"
         ? "Motion Array"
+        : provider === "istock"
+        ? "iStock"
         : provider === "artlist"
         ? "Artlist"
         : "Envato";

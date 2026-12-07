@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.6.0)
+Antigravity Creative Studio Connector CLI (v1.7.0)
 ===================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
@@ -23,7 +23,7 @@ Unified studio connector for Antigravity:
 6. Seamlift (https://seamlift.com/) Native Drive & Frame.io Sync
    - Push rendered cuts straight into Antigravity_Creative_Bridge/Seamlift_Sync for auto-version sync
 7. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp) + Guest Search
-8. Google Flow (https://flow.google.com/), Artlist (https://artlist.io/) & Motion Array (https://motionarray.com/) Browser Companion Bridge
+8. Google Flow, Artlist, Motion Array & iStock (istockphoto.com) Browser Companion Bridge
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -109,6 +109,7 @@ DRIVE_FOLDERS: Dict[str, str] = {
     "inbox_envato": "1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm",
     "inbox_artlist": "1abk3gf7n-E9buZ_VyoVooRCzsqnQqD6A",
     "inbox_motionarray": "1WBD214zzYjtNFhd_8k6BCzmSv2iodf6V",
+    "inbox_istock": "15KUVEjIPdQD__ehTID58tgPxyn97OblK",
     "inbox_freepik": "1ikW_wtvmBLBu02huV1iLfP0HcSQa1IGK",
     "inbox_frameio": "16Iot6rrSavTjnYobml6V1VAQ2GojaAiT",
     "inbox_framekit": "1lEc-k4WSulIkarRReRmHTBS6iuoB9GUq",
@@ -1057,6 +1058,24 @@ def build_search_url(provider: str, query: str, category: str = "video") -> str:
             return f"https://motionarray.com/browse/search/{q_enc}/?category=presets"
         return f"https://motionarray.com/browse/search/{q_enc}/"
 
+    if provider == "istock":
+        q_clean = query.strip()
+        if not q_clean:
+            if cat in ("photo", "photos", "image", "images", "photography"):
+                return "https://www.istockphoto.com/stock-photos"
+            return "https://www.istockphoto.com/"
+        if cat in ("video", "videos", "footage", "stock-video", "film"):
+            return f"https://www.istockphoto.com/search/2/film?phrase={q_plus}"
+        if cat in ("photo", "photos", "photography"):
+            return f"https://www.istockphoto.com/search/2/image?mediatype=photography&phrase={q_plus}"
+        if cat in ("illustration", "illustrations"):
+            return f"https://www.istockphoto.com/search/2/image?mediatype=illustration&phrase={q_plus}"
+        if cat in ("vector", "vectors", "svg", "eps", "graphics"):
+            return f"https://www.istockphoto.com/search/2/image?mediatype=vector&phrase={q_plus}"
+        if cat in ("image", "images"):
+            return f"https://www.istockphoto.com/search/2/image?phrase={q_plus}"
+        return f"https://www.istockphoto.com/search/2/image-film?phrase={q_plus}"
+
     if provider in ("freepik", "magnific"):
         if cat in ("video", "footage", "stock-video"):
             return f"https://www.freepik.com/videos/search?format=search&query={q_plus}"
@@ -1492,7 +1511,16 @@ def cmd_status(args: argparse.Namespace) -> int:
             "official_mcp_available": False,
             "inbox_folder_name": "Antigravity_Creative_Bridge/inbox/motionarray",
             "inbox_folder_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS['inbox_motionarray']}",
-            "note": "Motion Array has no official MCP/public REST API yet. Use `bridge search-job --provider motionarray` + Chrome Extension v1.2.0 or drop files in inbox/motionarray.",
+            "note": "Motion Array has no official MCP/public REST API yet. Use `bridge search-job --provider motionarray` + Chrome Extension v1.3.0 or drop files in inbox/motionarray.",
+        },
+        "istock_bridge": {
+            "status": "ready_via_chrome_bridge_and_drive",
+            "official_mcp_available": "sales_gated_via_getty",
+            "official_mcp_endpoint": "https://mcp.gettyimages.com/v1",
+            "official_api_endpoint": "https://api.gettyimages.com/v3",
+            "inbox_folder_name": "Antigravity_Creative_Bridge/inbox/istock",
+            "inbox_folder_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS['inbox_istock']}",
+            "note": "Getty/iStock MCP & API v3 require a sales-gated API key + secret from a Getty Images rep (no self-service DCR). Use `bridge search-job --provider istock` + Chrome Extension v1.3.0 or drop files in inbox/istock.",
         },
         "google_flow_chrome_bridge": bridge_hb,
     }
@@ -1693,7 +1721,7 @@ def cmd_bridge_pick(args: argparse.Namespace) -> int:
 
 
 def _collect_inbox_entries(provider_filter: str) -> List[Dict[str, Any]]:
-    providers = ["flow", "storyblocks", "freepik", "frameio", "framekit", "sume", "envato", "artlist", "motionarray", "other"] if provider_filter == "all" else [provider_filter]
+    providers = ["flow", "storyblocks", "freepik", "frameio", "framekit", "sume", "envato", "artlist", "motionarray", "istock", "other"] if provider_filter == "all" else [provider_filter]
     entries: List[Dict[str, Any]] = []
     for prov in providers:
         fid = DRIVE_FOLDERS.get(f"inbox_{prov}")
@@ -1987,15 +2015,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_fj.add_argument("--limit", type=int, default=20)
     p_fj.set_defaults(func=lambda a: (setattr(a, "provider", "flow") or cmd_bridge_jobs(a)))
 
-    # Browser Bridge (shared across Flow, Motion Array, Artlist, Envato, Storyblocks)
+    # Browser Bridge (shared across Flow, iStock, Motion Array, Artlist, Envato, Storyblocks)
     p_br = sub.add_parser("bridge", help="Chrome Extension + Windows Companion Bridge commands")
     s_br = p_br.add_subparsers(dest="bridge_cmd", required=True)
 
     p_bs = s_br.add_parser("status", help="Check Windows Companion & Chrome Extension heartbeat")
     p_bs.set_defaults(func=lambda a: (print(json.dumps(_get_bridge_heartbeat(), indent=2)) or 0))
 
-    p_bsj = s_br.add_parser("search-job", help="Send a Motion Array, Storyblocks, Envato, Artlist, or Freepik search job to Chrome Side Panel")
-    p_bsj.add_argument("--provider", required=True, choices=["storyblocks", "envato", "artlist", "motionarray", "freepik"])
+    p_bsj = s_br.add_parser("search-job", help="Send an iStock, Motion Array, Storyblocks, Envato, Artlist, or Freepik search job to Chrome Side Panel")
+    p_bsj.add_argument("--provider", required=True, choices=["storyblocks", "envato", "artlist", "motionarray", "istock", "freepik"])
     p_bsj.add_argument("--query", required=True)
     p_bsj.add_argument("--category", default="video")
     p_bsj.add_argument("--project", default="default")
@@ -2005,7 +2033,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bsj.set_defaults(func=cmd_bridge_search_job)
 
     p_bj = s_br.add_parser("jobs", help="List jobs in Creative Bridge queue")
-    p_bj.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "artlist", "motionarray", "freepik"])
+    p_bj.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "envato", "artlist", "motionarray", "istock", "freepik"])
     p_bj.add_argument("--limit", type=int, default=25)
     p_bj.set_defaults(func=cmd_bridge_jobs)
 
@@ -2022,8 +2050,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bpick.add_argument("--note", default="Top pick from Antigravity")
     p_bpick.set_defaults(func=cmd_bridge_pick)
 
-    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / Motion Array / Artlist / Envato / Storyblocks / Freepik / Frame.io / Framekit / Sume")
-    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "framekit", "sume", "envato", "artlist", "motionarray", "other"])
+    p_bin = s_br.add_parser("inbox", help="List or download assets auto-captured from Flow / iStock / Motion Array / Artlist / Envato / Storyblocks / Freepik / Frame.io / Framekit / Sume")
+    p_bin.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "framekit", "sume", "envato", "artlist", "motionarray", "istock", "other"])
     p_bin.add_argument("--job-id", default="")
     p_bin.add_argument("--name", default="")
     p_bin.add_argument("--download-latest", action="store_true")
@@ -2034,7 +2062,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bw = s_br.add_parser("wait", help="Wait for an auto-captured Flow/Stock download for a specific job_id")
     p_bw.add_argument("job_id")
-    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "framekit", "sume", "envato", "artlist", "motionarray", "other"])
+    p_bw.add_argument("--provider", default="all", choices=["all", "flow", "storyblocks", "freepik", "frameio", "framekit", "sume", "envato", "artlist", "motionarray", "istock", "other"])
     p_bw.add_argument("--timeout", type=float, default=300.0)
     p_bw.add_argument("--poll", type=float, default=2.5)
     p_bw.add_argument("--out", default="/tmp/creative_studio/inbox")

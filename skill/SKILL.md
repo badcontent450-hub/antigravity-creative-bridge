@@ -1,8 +1,8 @@
 ---
 name: creative-studio-connector
-description: Unified connector between Antigravity and Storyblocks (Official MCP — LIVE, 19 tools), Freepik / Magnific (Official MCP https://mcp.magnific.com — LIVE, 326 tools), Frame.io V4 (Official Adobe MCP https://mcp.frame.io/v1/mcp — LIVE, 23 tools), Framekit / Digisell (Official MCP https://framekit.ai/mcp for app.digisell.io — LIVE, 130 tools), Sume CLI & API (https://api.sume.com — LIVE, 115 image/video/lipsync/upscale models with Drive-persisted key & automatic backup fallback), Seamlift (seamlift.com native Google Drive auto-version sync + public share link reader), Envato Elements (Official MCP + Guest Search), Google Flow / flow.google.com, Artlist / artlist.io, and Motion Array / motionarray.com (Chrome Extension v1.2.0 + Windows Tray Companion + web catalog search + Drive inbox). Activate whenever the user asks to connect, search, license, download, upload, review, comment, upscale, build sites/decks/galleries, or generate images/videos using Storyblocks, Freepik, Magnific, Frame.io, Framekit, Digisell, Sume, Seamlift, Envato Elements, Artlist, Motion Array, or Google Flow.
+description: Unified connector between Antigravity and Storyblocks (Official MCP — LIVE, 19 tools), Freepik / Magnific (Official MCP https://mcp.magnific.com — LIVE, 326 tools), Frame.io V4 (Official Adobe MCP https://mcp.frame.io/v1/mcp — LIVE, 23 tools), Framekit / Digisell (Official MCP https://framekit.ai/mcp for app.digisell.io — LIVE, 130 tools), Sume CLI & API (https://api.sume.com — LIVE, 115 image/video/lipsync/upscale models with Drive-persisted key & automatic backup fallback), Seamlift (seamlift.com native Google Drive auto-version sync + public share link reader), Envato Elements (Official MCP + Guest Search), Google Flow / flow.google.com, Artlist / artlist.io, Motion Array / motionarray.com, and iStock / istockphoto.com (Chrome Extension v1.3.0 + Windows Tray Companion + web catalog search + Drive inbox; Getty MCP https://mcp.gettyimages.com/v1 if sales-gated API key supplied). Activate whenever the user asks to connect, search, license, download, upload, review, comment, upscale, build sites/decks/galleries, or generate images/videos using Storyblocks, Freepik, Magnific, Frame.io, Framekit, Digisell, Sume, Seamlift, Envato Elements, Artlist, Motion Array, iStock, Getty Images, or Google Flow.
 ---
-# Antigravity Creative Studio Connector v1.6.0
+# Antigravity Creative Studio Connector v1.7.0
 
 Unified connector across all studio platforms:
 1. **Storyblocks — Official Remote MCP (LIVE, 19 tools)** (`https://mcp.storyblocks.com/mcp`, OAuth 2.1 PKCE + CIMD) — direct cloud-to-cloud 4K video, image, music, and SFX search & download.
@@ -12,7 +12,7 @@ Unified connector across all studio platforms:
 5. **Sume CLI (`sume` — LIVE, 115 models)** (`https://api.sume.com`, `https://github.com/sumelabs/cli`) — AI images (`gpt-image-2.6`, `nano-banana-2.1`/`pro`, `seedream-5.5`, `flux-3-image`, `ideogram-v4.5`, `topaz-upscale` 2K–8K), AI video (`gemini-omni-flash-1.2`, `kling-4-omni`, `seedance-2.5`, `veo-3.1`, `wan-3.0-prime`, `flux-3-video`, `topaz-video`, `mirelo-sfx-2.0`), lipsync (`sync-lipsync-3`, `heygen-avatar-6`, `omnihuman-2`), and captions (`veed-subtitles`). API key(s) persist privately in Drive `_auth/sume_auth.json` with primary → backup automatic fallback.
 6. **Seamlift (`seamlift.com`)** — native Google Drive auto-version sync (`Antigravity_Creative_Bridge/Seamlift_Sync`, `seamlift push <file>`) + Frame.io import + public share link JSON reader (`GET https://api.seamlift.com/share/<id>` and `/comments`).
 7. **Envato Elements** — instant unauthenticated Guest Search (`https://mcp.envato.com/mcp`, 15 tools) + Chrome Extension download auto-sync.
-8. **Google Flow (`flow.google.com`), Artlist (`artlist.io`) & Motion Array (`motionarray.com`)** — Chrome Extension v1.2.0 Side Panel + Windows Tray Companion (`127.0.0.1:48921`) + public Motion Array catalog discovery via web search (`site:motionarray.com`). Motion Array has no official MCP/REST API yet and sits behind Cloudflare WAF (never bypass).
+8. **Google Flow (`flow.google.com`), Artlist (`artlist.io`), Motion Array (`motionarray.com`) & iStock (`istockphoto.com`)** — Chrome Extension v1.3.0 Side Panel + Windows Tray Companion (`127.0.0.1:48921`) + public catalog discovery via web search. Motion Array has no official MCP/REST API (behind Cloudflare WAF — never bypass). iStock shares Getty Images MCP (`https://mcp.gettyimages.com/v1`) & API v3 (`https://api.gettyimages.com/v3`), which require a sales-gated API key + secret from a Getty Images account representative (no self-service DCR).
 
 ## Script Location
 
@@ -122,15 +122,19 @@ $CS seamlift push /tmp/my_cut_v2.mp4 --subfolder "Project_Name"
 
 ---
 
-## 8. Envato Elements (`envato`), Google Flow (`flow`), Artlist & Motion Array (`bridge`)
+## 8. Envato Elements (`envato`), Google Flow (`flow`), Artlist, Motion Array & iStock (`bridge`)
 
-> **Motion Array (`motionarray.com`):** Owned by Artlist Ltd.; has **no** official MCP server (`mcp.motionarray.com` does not exist) and **no** public REST/OAuth API, and sits behind Cloudflare WAF (never bypass). Discover items via `google_search` (`site:motionarray.com ...`), queue visual searches with `bridge search-job --provider motionarray`, and auto-sync downloads (including `.aep`, `.mogrt`, `.prproj`, `.prfpset`, `.ffx`, `.dra`, `.drfx`, `.setting`, `.fcpxml`, `.motn`, `.cube`, `.zip`, `.rar`, `.7z`, video, audio, images) via Chrome Extension `v1.2.0` into `inbox/motionarray`.
+> **Motion Array (`motionarray.com`):** Owned by Artlist Ltd.; has **no** official MCP server (`mcp.motionarray.com` does not exist) and **no** public REST/OAuth API, and sits behind Cloudflare WAF (never bypass). Discover items via `google_search` (`site:motionarray.com ...`), queue visual searches with `bridge search-job --provider motionarray`, and auto-sync downloads via Chrome Extension `v1.3.0` into `inbox/motionarray`.
+>
+> **iStock (`istockphoto.com`):** Owned by Getty Images. Shares official remote MCP (`https://mcp.gettyimages.com/v1`, OAuth AS `https://authentication.gettyimages.com`) & REST API v3 (`https://api.gettyimages.com/v3`), both of which require a **sales-gated API key + secret** from a Getty Images account representative (no self-service DCR). With a standard iStock subscription, use web search (`site:istockphoto.com ...`), `bridge search-job --provider istock`, and Chrome Extension `v1.3.0` auto-sync (photos, 4K video, `.eps`/`.svg`, `.tif`/`.tiff`, illustrations) into `inbox/istock` (supports `istockphoto.com`, `delivery.gettyimages.com`, and `media.gettyimages.com`). If the user obtains a Getty/iStock API key + secret, connect `https://mcp.gettyimages.com/v1` with `authorization_code` + PKCE (`S256`).
 
 ```bash
 $CS envato guest-call search_stock_video --args '{"searchTerms":"glacier melting","perPage":8}'
 $CS flow queue --project "astrum_earth" --shot "S04" --model "Veo 3.1" --aspect "16:9" --duration "8s" --prompt "..."
+$CS bridge search-job --provider istock --query "aerial ocean waves" --category video
 $CS bridge search-job --provider motionarray --query "zoom transitions" --category presets
 $CS bridge search-job --provider artlist --query "cinematic tension strings" --category music
+$CS bridge inbox --provider istock --download-latest --out /tmp/creative_studio/inbox
 $CS bridge inbox --provider motionarray --download-latest --out /tmp/creative_studio/inbox
 $CS bridge inbox --provider flow --download-latest --out /tmp/creative_studio/inbox
 ```
@@ -140,13 +144,14 @@ $CS bridge inbox --provider flow --download-latest --out /tmp/creative_studio/in
 ## Google Drive & GitHub Reference IDs
 
 - **Drive Root (`Antigravity_Creative_Bridge`):** `1a2YKkci8zHWS09gUYJ846FuPe7cwpSfN`
-- **`Plugin_Package` (v1.2.0 ZIP):** `1b5l_GWHKv3dVqkz1tV-mn7saH3AaHqUr` (`1VoSWiPT6yS0fEpuqtryj6e7YFh-mRym_`)
+- **`Plugin_Package` (v1.3.0 ZIP):** `1b5l_GWHKv3dVqkz1tV-mn7saH3AaHqUr` (`1VvTng1BeDO5XHtFfXdo5utLzsO1614Ik`)
 - **`Seamlift_Sync`:** `1gzWqKXKNeb4mzQEXsyqb1fhwTSmOdi9J`
 - **`inbox/flow`:** `1Jaxm-fiOsBvwM99H99HbSv4mhDppTJIC`
 - **`inbox/storyblocks`:** `1_Oo9eWzlsNPnMZFe0QxYvqICNncNsjm4`
 - **`inbox/envato`:** `1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm`
 - **`inbox/artlist`:** `1abk3gf7n-E9buZ_VyoVooRCzsqnQqD6A`
 - **`inbox/motionarray`:** `1WBD214zzYjtNFhd_8k6BCzmSv2iodf6V`
+- **`inbox/istock`:** `15KUVEjIPdQD__ehTID58tgPxyn97OblK`
 - **`inbox/freepik`:** `1ikW_wtvmBLBu02huV1iLfP0HcSQa1IGK`
 - **`inbox/frameio`:** `16Iot6rrSavTjnYobml6V1VAQ2GojaAiT`
 - **`inbox/framekit`:** `1lEc-k4WSulIkarRReRmHTBS6iuoB9GUq`

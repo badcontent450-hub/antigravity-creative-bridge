@@ -145,6 +145,9 @@ body {
   border-color: rgba(1, 241, 170, 0.4);
   color: var(--mint);
 }
+.launch-btn.wide {
+  grid-column: 1 / -1;
+}
 
 .tabs {
   display: grid;
@@ -300,6 +303,11 @@ body {
   background: rgba(96, 214, 255, 0.15);
   color: #6ee2ff;
   border-color: rgba(96, 214, 255, 0.42);
+}
+.chip.ist {
+  background: rgba(255, 118, 146, 0.15);
+  color: #ff8ea5;
+  border-color: rgba(255, 118, 146, 0.42);
 }
 
 .prompt-box {

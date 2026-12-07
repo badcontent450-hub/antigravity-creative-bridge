@@ -16,8 +16,8 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 Write-Host ""
 Write-Host "==============================================================" -ForegroundColor Cyan
-Write-Host "   Antigravity Creative Bridge - Windows Installer (v1.2.0)   " -ForegroundColor Cyan
-Write-Host "   Flow · Motion Array · Artlist · Envato · Storyblocks       " -ForegroundColor Cyan
+Write-Host "   Antigravity Creative Bridge - Windows Installer (v1.3.0)   " -ForegroundColor Cyan
+Write-Host "   Flow · iStock · Motion Array · Artlist · Envato · SB       " -ForegroundColor Cyan
 Write-Host "==============================================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -153,7 +153,7 @@ if (-not $token) {
 
 # Save config.json (for Companion)
 $cfgObj = @{
-    version = "1.2.0"
+    version = "1.3.0"
     port = 48921
     bridge_root = $bridgeRoot
     bridge_token = $token
@@ -173,6 +173,7 @@ $extCfgObj = @{
         envato = "https://drive.google.com/drive/folders/1W6n4IUkg8bAKrdw9BfP5q_WjNbLbrElm"
         artlist = "https://drive.google.com/drive/folders/1abk3gf7n-E9buZ_VyoVooRCzsqnQqD6A"
         motionarray = "https://drive.google.com/drive/folders/1WBD214zzYjtNFhd_8k6BCzmSv2iodf6V"
+        istock = "https://drive.google.com/drive/folders/15KUVEjIPdQD__ehTID58tgPxyn97OblK"
     }
 } | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText($extCfgPath, $extCfgObj, $utf8NoBom)
