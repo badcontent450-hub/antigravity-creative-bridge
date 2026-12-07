@@ -1250,10 +1250,26 @@ def _sume_balance(api_key: str) -> Optional[Dict[str, Any]]:
     if st == 200 and isinstance(data, dict) and isinstance(data.get("data"), dict):
         d = data["data"]
         return {
+            "key_type": "dashboard_api_key",
             "balance_usd": round(float(d.get("balance", 0.0)), 4),
             "usage_this_month_usd": round(float(d.get("usage_this_month", 0.0)), 4),
             "currency": d.get("currency", "USD"),
             "billing_type": d.get("billing_type"),
+        }
+    st2, _, data2 = http_json(
+        f"{SUME_API_BASE_URL}/v1/balance",
+        headers={"Authorization": f"Bearer {api_key}"},
+        timeout=10.0,
+    )
+    if st2 == 200 and isinstance(data2, dict) and isinstance(data2.get("data"), dict):
+        bal = data2["data"].get("balance") or {}
+        usd_val = bal.get("available_usd")
+        return {
+            "key_type": "developer_api_key",
+            "balance_usd": round(float(usd_val), 4) if usd_val is not None else None,
+            "available_credits": bal.get("available_credits"),
+            "state": bal.get("state"),
+            "currency": "USD",
         }
     return None
 
