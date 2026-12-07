@@ -1,6 +1,6 @@
 ====================================================================
-  Antigravity Creative Bridge (v1.1.0)
-  Connects Google Flow + Storyblocks + Envato + Artlist -> Antigravity
+  Antigravity Creative Bridge (v1.2.0)
+  Connects Flow + Motion Array + Artlist + Envato + SB -> Antigravity
 ====================================================================
 
 FAST 60-SECOND SETUP:
@@ -25,10 +25,11 @@ HOW IT WORKS:
   click Generate, then click Download -> the finished video/image
   auto-syncs straight back to Antigravity in seconds!
 
-- ARTLIST (https://artlist.io/), ENVATO ELEMENTS & STORYBLOCKS:
+- MOTION ARRAY (https://motionarray.com/), ARTLIST, ENVATO & STORYBLOCKS:
   1) Storyblocks ALSO works 100% hands-free via Official MCP inside
      Antigravity (0 MB on your PC).
-  2) Whenever you browse Artlist (music, SFX, footage, templates, AI),
+  2) Whenever you browse Motion Array (AE/Premiere/Resolve/FCP templates,
+     MOGRTs, presets, LUTs, footage, music, SFX, graphics), Artlist,
      Envato Elements, or Storyblocks in Chrome and click Download, the
      extension auto-syncs your file + metadata straight into Antigravity!
 

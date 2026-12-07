@@ -1,6 +1,6 @@
-# Antigravity Creative Studio Bridge (`v1.5.0`)
+# Antigravity Creative Studio Bridge (`v1.6.0`)
 
-One unified system connecting **Storyblocks**, **Freepik / Magnific**, **Frame.io V4**, **Framekit / Digisell (`app.digisell.io`)**, **Sume (`sume.com`)**, **Seamlift (`seamlift.com`)**, **Envato Elements**, **Google Flow (`flow.google.com`)**, and **Artlist (`artlist.io`)** directly to **Antigravity** — zero cookie theft, zero CAPTCHA bypass, and zero secrets stored in git.
+One unified system connecting **Storyblocks**, **Freepik / Magnific**, **Frame.io V4**, **Framekit / Digisell (`app.digisell.io`)**, **Sume (`sume.com`)**, **Seamlift (`seamlift.com`)**, **Envato Elements**, **Google Flow (`flow.google.com`)**, **Artlist (`artlist.io`)**, and **Motion Array (`motionarray.com`)** directly to **Antigravity** — zero cookie theft, zero CAPTCHA bypass, and zero secrets stored in git.
 
 ---
 
@@ -17,6 +17,7 @@ One unified system connecting **Storyblocks**, **Freepik / Magnific**, **Frame.i
 | **Envato Elements** | **Official Envato MCP** (`https://app.envato.com/api/public/v1/mcp`, OAuth 2.1 PKCE + DCR) — 37 tools *(plus instant unauthenticated Guest Search at `https://mcp.envato.com/mcp` with 15 catalog tools).* | Auto-captures manual browser downloads from `elements.envato.com` + `★ ANTIGRAVITY PICK`. |
 | **Google Flow (`flow.google.com`)** | *(No official Google REST/MCP API exists)* | **Chrome Side Panel + Windows Companion:** 1-click **Fill Prompt in Flow** → you click **Generate** → automatic download capture back to Antigravity! |
 | **Artlist (`artlist.io`)** | *(Artlist MCP is currently allowlist-locked to Claude/ChatGPT/VS Code)* | Search jobs, visible-page scan, `★ ANTIGRAVITY PICK`, and auto-capture into `inbox/artlist`. |
+| **Motion Array (`motionarray.com`)** | *(No official Motion Array MCP or public REST API exists yet; public catalog discovery works via web search)* | Search jobs, visible-page scan, `★ ANTIGRAVITY PICK`, and auto-capture of AE/Premiere/Resolve/FCP templates, MOGRTs, presets, LUTs, footage, music & SFX into `inbox/motionarray`. |
 
 ---
 
@@ -34,9 +35,9 @@ python3 cli/creative_studio.py envato auth start
 ```
 Open each sign-in link in your browser, approve access with your existing account, and paste the redirected `http://127.0.0.1:.../callback?code=...` URL back into Antigravity chat. Sessions persist privately in Google Drive (`Antigravity_Creative_Bridge/_auth/`) and auto-refresh across conversations.
 
-### Part 2 — Google Flow, Artlist & Browser Auto-Sync Plugin (60 seconds on Windows)
+### Part 2 — Google Flow, Motion Array, Artlist & Browser Auto-Sync Plugin (60 seconds on Windows)
 1. Ensure **Google Drive for Desktop** is installed and signed into your Antigravity Google account (`https://www.google.com/drive/download/`).
-2. Download & unzip **`Antigravity_Creative_Bridge_Plugin_v1.1.0.zip`** from your Google Drive folder `Antigravity_Creative_Bridge/Plugin_Package/`.
+2. Download & unzip **`Antigravity_Creative_Bridge_Plugin_v1.2.0.zip`** from your Google Drive folder `Antigravity_Creative_Bridge/Plugin_Package/`.
 3. Double-click **`Install.bat`** (no Administrator rights, Python, or Node.js required!).
 4. Open `chrome://extensions` → Developer mode ON → **Load unpacked** → pick `%LOCALAPPDATA%\AntigravityCreativeBridge\chrome_extension`.
 
@@ -44,6 +45,6 @@ Open each sign-in link in your browser, approve access with your existing accoun
 
 ## Security & Compliance
 - **Official OAuth 2.1 PKCE** for Storyblocks, Freepik / Magnific, Frame.io V4 (Adobe IMS), Framekit / Digisell, and Envato — Antigravity never sees your passwords.
-- **100% Human-in-the-Loop on Google Flow & Artlist** — fills prompts visibly in your own logged-in Chrome browser; never bypasses reCAPTCHA or anti-bot checks.
+- **100% Human-in-the-Loop on Google Flow, Motion Array & Artlist** — runs visibly inside your own logged-in Chrome browser; never bypasses Cloudflare/reCAPTCHA or anti-bot checks.
 - **Loopback-only local server (`127.0.0.1:48921`)** with a per-install random `X-Bridge-Token` that never leaves your PC and CORS restricted strictly to `chrome-extension://` origins.
 - **No secrets in this repo**: `oauth/storyblocks-client.json` is a standard public OAuth Client ID Metadata Document (RFC CIMD).

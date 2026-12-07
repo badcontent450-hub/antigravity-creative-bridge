@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Antigravity Creative Bridge",
-  "version": "1.1.0",
-  "description": "Connects Google Flow (flow.google.com), Storyblocks, Envato Elements, and Artlist (artlist.io) directly to Antigravity for 1-click prompt sync, stock picks, and automatic download sync.",
+  "version": "1.2.0",
+  "description": "Connects Google Flow (flow.google.com), Storyblocks, Envato Elements, Artlist (artlist.io), and Motion Array (motionarray.com) directly to Antigravity for 1-click prompt sync, stock picks, and automatic download sync.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -40,7 +40,9 @@
     "https://*.storyblocks.com/*",
     "https://elements.envato.com/*",
     "https://artlist.io/*",
-    "https://*.artlist.io/*"
+    "https://*.artlist.io/*",
+    "https://motionarray.com/*",
+    "https://*.motionarray.com/*"
   ],
   "content_scripts": [
     {
@@ -57,7 +59,9 @@
         "https://*.storyblocks.com/*",
         "https://elements.envato.com/*",
         "https://artlist.io/*",
-        "https://*.artlist.io/*"
+        "https://*.artlist.io/*",
+        "https://motionarray.com/*",
+        "https://*.motionarray.com/*"
       ],
       "css": ["content_common.css"],
       "js": ["content_stock.js"],

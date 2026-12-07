@@ -66,6 +66,7 @@ function Ensure-BridgeFolders {
         "inbox\storyblocks",
         "inbox\envato",
         "inbox\artlist",
+        "inbox\motionarray",
         "inbox\other"
     )) {
         $full = Join-Path $Root $sub
@@ -111,7 +112,7 @@ public class CreativeBridgeServer
 
     private static readonly Regex SafeIdRe = new Regex("^[A-Za-z0-9_-]{1,80}$", RegexOptions.Compiled);
     private static readonly HashSet<string> ValidProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "flow", "storyblocks", "envato", "artlist", "other" };
+        { "flow", "storyblocks", "envato", "artlist", "motionarray", "other" };
 
     public CreativeBridgeServer(int port, string token, string bridgeRoot, string logPath)
     {
@@ -321,7 +322,7 @@ public class CreativeBridgeServer
                         var res = new Dictionary<string, object>
                         {
                             { "ok", true },
-                            { "version", "1.0.0" },
+                            { "version", "1.2.0" },
                             { "auth_ok", authOk },
                             { "drive_connected", driveOk },
                             { "drive_path", authOk ? BridgeRoot : "" },
@@ -617,7 +618,7 @@ function Write-Heartbeat {
 
         $hb = @{
             status = if ($server.Paused) { "paused" } else { "online" }
-            version = "1.0.0"
+            version = "1.2.0"
             timestamp_utc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
             pc_name = $env:COMPUTERNAME
             user = $env:USERNAME
@@ -648,6 +649,6 @@ $heartbeatTimer.Interval = 30000
 $heartbeatTimer.Add_Tick({ Write-Heartbeat })
 $heartbeatTimer.Start()
 
-$tray.ShowBalloonTip(3500, "Antigravity Creative Bridge", "Running on 127.0.0.1:$port - ready for Google Flow, Storyblocks & Envato!", [System.Windows.Forms.ToolTipIcon]::Info)
+$tray.ShowBalloonTip(3500, "Antigravity Creative Bridge", "Running on 127.0.0.1:$port - ready for Flow, Motion Array, Artlist, Envato & Storyblocks!", [System.Windows.Forms.ToolTipIcon]::Info)
 
 [System.Windows.Forms.Application]::Run()

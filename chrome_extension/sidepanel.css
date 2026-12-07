@@ -118,7 +118,7 @@ body {
 
 .quick-launch {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 5px;
   padding: 8px 10px;
   background: #0e1615;
@@ -295,6 +295,11 @@ body {
   background: rgba(255, 198, 61, 0.15);
   color: #ffcf56;
   border-color: rgba(255, 198, 61, 0.42);
+}
+.chip.ma {
+  background: rgba(96, 214, 255, 0.15);
+  color: #6ee2ff;
+  border-color: rgba(96, 214, 255, 0.42);
 }
 
 .prompt-box {

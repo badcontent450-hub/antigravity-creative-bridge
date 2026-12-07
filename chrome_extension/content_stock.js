@@ -12,6 +12,8 @@
   const host = window.location.hostname.toLowerCase();
   const provider = host.includes("storyblocks")
     ? "storyblocks"
+    : host.includes("motionarray")
+    ? "motionarray"
     : host.includes("artlist")
     ? "artlist"
     : "envato";
@@ -50,6 +52,10 @@
       }
       if (provider === "artlist") {
         return /\/(royalty-free-music\/song|sfx\/track|stock-footage\/clip|video-templates\/[^/]+|luts\/[^/]+)\/[^/]+/i.test(p);
+      }
+      if (provider === "motionarray") {
+        // Motion Array item pages: /<category>/<slug>-<numeric-id>/
+        return /^\/(stock-video|stock-motion-graphics|after-effects-templates|after-effects-presets|premiere-pro-templates|premiere-pro-presets|motion-graphics-templates|premiere-rush-templates|davinci-resolve-templates|davinci-resolve-macros|final-cut-pro-templates|royalty-free-music|sound-effects|stock-photos|graphics|luts|plugins|fonts)\/[^/]+-\d{3,}\/?$/i.test(p);
       }
       // Envato Elements item pages end in -<6-8 uppercase alphanumeric ID>, e.g. /melting-glacier-VW7Q9EV
       if (provider === "envato") {
@@ -214,7 +220,14 @@
 
   function mountFloatingPill() {
     if (document.getElementById("ag-bridge-pill")) return;
-    const label = provider === "storyblocks" ? "Storyblocks" : provider === "artlist" ? "Artlist" : "Envato";
+    const label =
+      provider === "storyblocks"
+        ? "Storyblocks"
+        : provider === "motionarray"
+        ? "Motion Array"
+        : provider === "artlist"
+        ? "Artlist"
+        : "Envato";
     const pill = document.createElement("div");
     pill.id = "ag-bridge-pill";
     pill.innerHTML = `
