@@ -1,37 +1,29 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.4.0)
+Antigravity Creative Studio Connector CLI (v1.5.0)
 ===================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
-Unified 8-platform studio connector for Antigravity:
+Unified studio connector for Antigravity:
 1. Storyblocks Official MCP (https://mcp.storyblocks.com/mcp)
    - Full OAuth 2.1 PKCE (S256) + Client ID Metadata Document (CIMD) + refresh_token
    - Direct search & download of pre-licensed 4K video, music, SFX, templates, images
 2. Freepik / Magnific Official MCP (https://mcp.magnific.com)
    - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
-   - 326 official tools: Freepik 250M+ stock search & direct licensed download (stock_search,
-     stock_download), AI video/image/audio/3D generation, Magnific 2x-16x upscale, lip-sync,
-     relighting, VFX, and Spaces — zero API key required (uses user's Freepik/Magnific plan)
+   - 326 official tools: Freepik 250M+ stock search & direct licensed download, AI video/image/audio/3D
 3. Frame.io V4 Official MCP (https://mcp.frame.io/v1/mcp)
    - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration via Adobe IMS + refresh_token
-   - 23 official tools: accounts, workspaces, projects, folders, assets & direct media links,
-     uploads, version stacks, timecoded comments, review share links, metadata, & audit logs
+   - 23 official tools: projects, folders, direct media links, uploads, versions, comments, shares
 4. Framekit / Digisell Official MCP (https://framekit.ai/mcp — app.digisell.io)
    - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
-   - Direct site/gallery/deck/store/video-review management via Framekit MCP
-5. Seamlift (https://seamlift.com/) Native Drive & Frame.io Sync
-   - Push rendered cuts straight into Antigravity_Creative_Bridge/Seamlift_Sync for
-     automatic Seamlift Google Drive folder version sync (or import via connected Frame.io V4)
-6. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp)
-   - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
-   - 37 official tools + instant unauthenticated Guest Catalog Search (https://mcp.envato.com/mcp)
-7. Google Flow (https://flow.google.com/) & Artlist (https://artlist.io/) Browser Companion Bridge
-   - Bidirectional Google Drive bridge <-> Windows Companion <-> Chrome Extension
-   - Push Flow shot briefs + synced reference keyframes directly into Chrome Side Panel
-   - 1-click prompt fill in flow.google.com; auto-captures completed downloads back to Antigravity
-   - Also supports visual page-scan, pick-highlighting, and download auto-capture on
-     Artlist, Storyblocks, and Envato Elements in Chrome!
+   - 130 official tools: video reviews, client galleries, websites, pitch decks, and digital store
+5. Sume CLI & API (https://api.sume.com — https://github.com/sumelabs/cli)
+   - Persistent API key(s) stored privately in Drive _auth/sume_auth.json (primary + optional backup fallback)
+   - 115 live AI image, video, lipsync, upscale, SFX & caption models
+6. Seamlift (https://seamlift.com/) Native Drive & Frame.io Sync
+   - Push rendered cuts straight into Antigravity_Creative_Bridge/Seamlift_Sync for auto-version sync
+7. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp) + Guest Search
+8. Google Flow (https://flow.google.com/) & Artlist (https://artlist.io/) Browser Companion Bridge
 """
 
 from __future__ import annotations
@@ -61,7 +53,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -94,6 +86,11 @@ FRAMEKIT_PRM_URL = "https://framekit.ai/.well-known/oauth-protected-resource"
 FRAMEKIT_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18771/callback"
 FRAMEKIT_DEFAULT_SCOPES = "sites:read sites:write"
 
+SUME_API_BASE_URL = "https://api.sume.com"
+SUME_INSTALL_URL = "https://raw.githubusercontent.com/sumelabs/cli/main/install.sh"
+SUME_LOCAL_AUTH_PATH = Path.home() / ".config" / "antigravity-creative-studio" / "sume_auth.json"
+SUME_DRIVE_AUTH_NAME = "sume_auth.json"
+
 # Local secure config directory
 CONFIG_DIR = Path.home() / ".config" / "antigravity-creative-studio"
 
@@ -114,6 +111,7 @@ DRIVE_FOLDERS: Dict[str, str] = {
     "inbox_freepik": "1ikW_wtvmBLBu02huV1iLfP0HcSQa1IGK",
     "inbox_frameio": "16Iot6rrSavTjnYobml6V1VAQ2GojaAiT",
     "inbox_framekit": "1lEc-k4WSulIkarRReRmHTBS6iuoB9GUq",
+    "inbox_sume": "1Z69kPAAfFobw2E940KzjZM_161lF1p-J",
     "seamlift_sync": "1gzWqKXKNeb4mzQEXsyqb1fhwTSmOdi9J",
     "inbox_other": "1q4jBtHyEs-zA580OK3HcKYhJZWvCdUHs",
 }
@@ -1178,12 +1176,237 @@ def _safe_provider_status(provider: OAuthMCPProvider, verify: bool = False) -> D
         }
 
 
+def _mask_sume_key(key: str) -> str:
+    k = (key or "").strip()
+    if len(k) <= 8:
+        return "****"
+    prefix = k.split("_", 2)
+    head = "_".join(prefix[:2]) + "_" if len(prefix) >= 2 else k[:4]
+    return f"{head}****{k[-4:]}"
+
+
+def _find_sume_bin() -> Optional[str]:
+    for cand in (
+        str(Path.home() / ".sume" / "bin" / "sume"),
+        str(Path.home() / ".local" / "bin" / "sume"),
+        shutil.which("sume") or "",
+    ):
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _ensure_sume_binary() -> str:
+    found = _find_sume_bin()
+    if found:
+        return found
+    proc = subprocess.run(
+        ["sh", "-c", f"curl -fsSL {SUME_INSTALL_URL} | sh"],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Failed to install Sume CLI: {(proc.stderr or proc.stdout).strip()[:400]}")
+    found = _find_sume_bin()
+    if not found:
+        raise RuntimeError("Sume CLI installer finished but binary was not found at ~/.sume/bin/sume.")
+    return found
+
+
+def _load_sume_auth(sync_drive: bool = True) -> Optional[Dict[str, Any]]:
+    data = read_json_if_exists(SUME_LOCAL_AUTH_PATH)
+    if data and data.get("keys"):
+        return data
+    if sync_drive and drive_available():
+        remote = drive_read_json(DRIVE_FOLDERS["auth"], SUME_DRIVE_AUTH_NAME)
+        if remote and remote.get("keys"):
+            write_secure_json(SUME_LOCAL_AUTH_PATH, remote)
+            return remote
+    return None
+
+
+def _save_sume_auth(data: Dict[str, Any], sync_drive: bool = True) -> None:
+    write_secure_json(SUME_LOCAL_AUTH_PATH, data)
+    if sync_drive and drive_available():
+        try:
+            drive_upsert_json(DRIVE_FOLDERS["auth"], SUME_DRIVE_AUTH_NAME, data)
+        except Exception:
+            pass
+
+
+def _ordered_sume_keys(auth: Dict[str, Any]) -> List[Dict[str, Any]]:
+    keys = [k for k in (auth.get("keys") or []) if k.get("api_key")]
+    active = auth.get("active_slot") or "primary"
+    keys.sort(key=lambda x: (0 if x.get("slot") == active else (1 if x.get("slot") == "primary" else 2)))
+    return keys
+
+
+def _sume_balance(api_key: str) -> Optional[Dict[str, Any]]:
+    st, _, data = http_json(
+        f"{SUME_API_BASE_URL}/v1/open/balance",
+        headers={"Authorization": f"Bearer {api_key}"},
+        timeout=10.0,
+    )
+    if st == 200 and isinstance(data, dict) and isinstance(data.get("data"), dict):
+        d = data["data"]
+        return {
+            "balance_usd": round(float(d.get("balance", 0.0)), 4),
+            "usage_this_month_usd": round(float(d.get("usage_this_month", 0.0)), 4),
+            "currency": d.get("currency", "USD"),
+            "billing_type": d.get("billing_type"),
+        }
+    return None
+
+
+def _get_sume_status(verify: bool = False) -> Dict[str, Any]:
+    sume_bin = _find_sume_bin()
+    auth = _load_sume_auth(sync_drive=True)
+    if not auth or not auth.get("keys"):
+        return {
+            "provider": "sume",
+            "status": "disconnected",
+            "cli_installed": bool(sume_bin),
+            "base_url": SUME_API_BASE_URL,
+            "message": "No Sume API key saved yet. Create a sume_live_... key at https://www.sume.com/dashboard/api-keys.",
+        }
+    slots = []
+    for entry in _ordered_sume_keys(auth):
+        item: Dict[str, Any] = {
+            "slot": entry.get("slot", "primary"),
+            "key": _mask_sume_key(entry["api_key"]),
+        }
+        if verify:
+            bal = _sume_balance(entry["api_key"])
+            item["valid"] = bal is not None
+            if bal:
+                item.update(bal)
+        slots.append(item)
+    return {
+        "provider": "sume",
+        "status": "connected",
+        "cli_installed": bool(sume_bin),
+        "cli_path": sume_bin,
+        "base_url": auth.get("base_url", SUME_API_BASE_URL),
+        "active_slot": auth.get("active_slot", "primary"),
+        "keys": slots,
+        "backup_fallback_ready": len(slots) > 1,
+    }
+
+
+def cmd_sume_ensure(args: argparse.Namespace) -> int:
+    sume_bin = _ensure_sume_binary()
+    auth = _load_sume_auth(sync_drive=True)
+    if not auth or not auth.get("keys"):
+        raise RuntimeError("No Sume API key found locally or in Drive _auth/sume_auth.json.")
+    ordered = _ordered_sume_keys(auth)
+    chosen = None
+    for entry in ordered:
+        env = os.environ.copy()
+        env["NO_COLOR"] = "1"
+        p = subprocess.run(
+            [sume_bin, "auth", "login", "--with-key"],
+            input=entry["api_key"] + "\n",
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        if p.returncode == 0:
+            chosen = entry
+            break
+    if not chosen:
+        raise RuntimeError("All stored Sume API keys were rejected by https://api.sume.com.")
+    if chosen.get("slot") != auth.get("active_slot"):
+        auth["active_slot"] = chosen.get("slot", "primary")
+        _save_sume_auth(auth, sync_drive=True)
+    print(json.dumps({"status": "ready", **_get_sume_status(verify=True)}, indent=2))
+    return 0
+
+
+def cmd_sume_status(args: argparse.Namespace) -> int:
+    print(json.dumps(_get_sume_status(verify=not args.no_verify), indent=2))
+    return 0
+
+
+def cmd_sume_doctor(args: argparse.Namespace) -> int:
+    sume_bin = _ensure_sume_binary()
+    auth = _load_sume_auth(sync_drive=True) or {}
+    raw_keys = [k["api_key"] for k in auth.get("keys", []) if k.get("api_key")]
+    env = os.environ.copy()
+    env["NO_COLOR"] = "1"
+    p = subprocess.run([sume_bin, "doctor"], capture_output=True, text=True, env=env)
+    out = p.stdout
+    err = p.stderr
+    for rk in raw_keys:
+        out = out.replace(rk, _mask_sume_key(rk))
+        err = err.replace(rk, _mask_sume_key(rk))
+    if out:
+        print(out, end="")
+    if err:
+        print(err, file=sys.stderr, end="")
+    return p.returncode
+
+
+def cmd_sume_set_key(args: argparse.Namespace) -> int:
+    raw = sys.stdin.read().strip() if args.stdin else (args.key or "").strip()
+    if not raw:
+        raise RuntimeError("Empty API key. Pass via --stdin or --key.")
+    sume_bin = _ensure_sume_binary()
+    env = os.environ.copy()
+    env["NO_COLOR"] = "1"
+    env["SUME_API_KEY"] = raw
+    chk = subprocess.run([sume_bin, "auth", "status", "--json"], capture_output=True, text=True, env=env)
+    if chk.returncode != 0:
+        raise RuntimeError(f"Sume rejected {_mask_sume_key(raw)} (exit {chk.returncode}). Expect a live sume_live_... key.")
+    auth = _load_sume_auth(sync_drive=True) or {"provider": "sume", "base_url": SUME_API_BASE_URL, "active_slot": "primary", "keys": []}
+    keys = [k for k in auth.get("keys", []) if k.get("slot") != args.slot]
+    keys.append({"slot": args.slot, "label": _mask_sume_key(raw), "api_key": raw})
+    auth["keys"] = keys
+    if args.slot == "primary" or len(keys) == 1:
+        auth["active_slot"] = args.slot
+        subprocess.run([sume_bin, "auth", "login", "--with-key"], input=raw + "\n", capture_output=True, text=True)
+    _save_sume_auth(auth, sync_drive=True)
+    print(json.dumps({"status": "saved", "slot": args.slot, **_get_sume_status(verify=True)}, indent=2))
+    return 0
+
+
+def cmd_sume_exec(args: argparse.Namespace) -> int:
+    sume_args = list(args.sume_args or [])
+    if sume_args and sume_args[0] == "--":
+        sume_args = sume_args[1:]
+    if not sume_args:
+        raise RuntimeError("Pass Sume CLI arguments after `--`, e.g. `sume exec -- models --brief`.")
+    sume_bin = _ensure_sume_binary()
+    auth = _load_sume_auth(sync_drive=True)
+    if not auth or not auth.get("keys"):
+        raise RuntimeError("No Sume API key saved. Run `sume set-key --slot primary --stdin`.")
+    ordered = _ordered_sume_keys(auth)
+    last_rc = 1
+    for idx, entry in enumerate(ordered):
+        env = os.environ.copy()
+        env["NO_COLOR"] = "1"
+        env["SUME_API_KEY"] = entry["api_key"]
+        p = subprocess.run([sume_bin] + sume_args, capture_output=True, text=True, env=env)
+        last_rc = p.returncode
+        # Exit 3 = key/auth error, Exit 7 = balance/cap error -> auto-fallback to backup key!
+        if p.returncode in (3, 7) and idx + 1 < len(ordered):
+            continue
+        out = p.stdout.replace(entry["api_key"], _mask_sume_key(entry["api_key"]))
+        err = p.stderr.replace(entry["api_key"], _mask_sume_key(entry["api_key"]))
+        if out:
+            print(out, end="")
+        if err:
+            print(err, file=sys.stderr, end="")
+        return p.returncode
+    return last_rc
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     env_status = _safe_provider_status(ENVATO_PROVIDER, verify=args.verify)
     sb_status = _safe_provider_status(STORYBLOCKS_PROVIDER, verify=args.verify)
     fp_status = _safe_provider_status(FREEPIK_PROVIDER, verify=args.verify)
     fio_status = _safe_provider_status(FRAMEIO_PROVIDER, verify=args.verify)
     fk_status = _safe_provider_status(FRAMEKIT_PROVIDER, verify=args.verify)
+    sume_status = _get_sume_status(verify=args.verify)
     bridge_hb = _get_bridge_heartbeat()
 
     out = {
@@ -1193,6 +1416,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "freepik_mcp": fp_status,
         "frameio_mcp": fio_status,
         "framekit_digisell_mcp": fk_status,
+        "sume_cli": sume_status,
         "seamlift_drive_sync": {
             "status": "ready_via_google_drive",
             "folder_name": "Antigravity_Creative_Bridge/Seamlift_Sync",
@@ -1646,6 +1870,25 @@ def build_parser() -> argparse.ArgumentParser:
     add_mcp_provider_subparser(sub, "frameio", FRAMEIO_PROVIDER, "inbox_frameio", with_guest=False, aliases=["frame"])
     add_mcp_provider_subparser(sub, "framekit", FRAMEKIT_PROVIDER, "inbox_framekit", with_guest=False, aliases=["digisell"])
     add_mcp_provider_subparser(sub, "envato", ENVATO_PROVIDER, "inbox_envato", with_guest=True)
+
+    # Sume CLI (115 live AI image/video/lipsync models + Drive key persistence & fallback)
+    p_sume = sub.add_parser("sume", help="Sume CLI & API (https://api.sume.com) with Drive persistence and primary->backup fallback")
+    s_sume = p_sume.add_subparsers(dest="sume_cmd", required=True)
+    p_se = s_sume.add_parser("ensure", help="Ensure sume binary is installed and signed in using Drive _auth/sume_auth.json")
+    p_se.set_defaults(func=cmd_sume_ensure)
+    p_ss = s_sume.add_parser("status", help="Show masked Sume key slot(s) and live USD balance")
+    p_ss.add_argument("--no-verify", action="store_true", help="Skip live balance API check")
+    p_ss.set_defaults(func=cmd_sume_status)
+    p_sd = s_sume.add_parser("doctor", help="Run `sume doctor` (with keys masked)")
+    p_sd.set_defaults(func=cmd_sume_doctor)
+    p_sk = s_sume.add_parser("set-key", help="Verify and save a live Sume API key to primary or backup slot (local + Drive)")
+    p_sk.add_argument("--slot", choices=["primary", "backup"], default="primary")
+    p_sk.add_argument("--stdin", action="store_true", help="Read API key from stdin (recommended)")
+    p_sk.add_argument("--key", default="", help="API key string (prefer --stdin)")
+    p_sk.set_defaults(func=cmd_sume_set_key)
+    p_sx = s_sume.add_parser("exec", help="Run any `sume` CLI command with automatic primary->backup fallback on exit 3/7")
+    p_sx.add_argument("sume_args", nargs=argparse.REMAINDER)
+    p_sx.set_defaults(func=cmd_sume_exec)
 
     # Seamlift Native Drive Sync
     p_sl = sub.add_parser("seamlift", help="Seamlift (seamlift.com) native Google Drive folder sync commands")

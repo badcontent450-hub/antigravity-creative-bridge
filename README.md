@@ -1,18 +1,19 @@
-# Antigravity Creative Studio Bridge (`v1.4.0`)
+# Antigravity Creative Studio Bridge (`v1.5.0`)
 
-One unified system connecting **Storyblocks**, **Freepik / Magnific**, **Frame.io V4**, **Framekit / Digisell (`app.digisell.io`)**, **Seamlift (`seamlift.com`)**, **Envato Elements**, **Google Flow (`flow.google.com`)**, and **Artlist (`artlist.io`)** directly to **Antigravity** — using your existing subscriptions with zero extra API fees, zero cookie theft, and zero CAPTCHA bypass.
+One unified system connecting **Storyblocks**, **Freepik / Magnific**, **Frame.io V4**, **Framekit / Digisell (`app.digisell.io`)**, **Sume (`sume.com`)**, **Seamlift (`seamlift.com`)**, **Envato Elements**, **Google Flow (`flow.google.com`)**, and **Artlist (`artlist.io`)** directly to **Antigravity** — zero cookie theft, zero CAPTCHA bypass, and zero secrets stored in git.
 
 ---
 
 ## Architecture (Best-of-Both-Worlds)
 
-| Platform | Direct Official MCP (Zero-Click in Antigravity, 0 MB on PC) | Chrome / Drive Auto-Sync |
+| Platform | Direct Official MCP / CLI (Zero-Click in Antigravity, 0 MB on PC) | Chrome / Drive Auto-Sync |
 |---|---|---|
 | **Storyblocks** | **Official Storyblocks MCP** (`https://mcp.storyblocks.com/mcp`, OAuth 2.1 PKCE + CIMD) — directly search & download pre-licensed 4K video, music, SFX, templates, and images! | Auto-captures manual browser downloads from `storyblocks.com` + `★ ANTIGRAVITY PICK`. |
 | **Freepik / Magnific** | **Official Freepik / Magnific MCP** (`https://mcp.magnific.com`, OAuth 2.1 PKCE + DCR) — **326 official tools**: Freepik 250M+ stock search & direct download, AI video/image/audio/3D, Magnific 2x–16x upscale, lip-sync, relighting, VFX! | Optional Drive archive in `inbox/freepik`. |
 | **Frame.io V4** | **Official Adobe Frame.io MCP** (`https://mcp.frame.io/v1/mcp`, OAuth 2.1 PKCE + DCR via Adobe IMS) — **23 official tools**: projects, folders, direct media links, uploads, version stacks, timecoded comments, review share links, metadata, & audit logs! | Optional Drive archive in `inbox/frameio`. |
-| **Framekit / Digisell (`app.digisell.io`)** | **Official Framekit MCP** (`https://framekit.ai/mcp`, OAuth 2.1 PKCE + DCR) — build & restyle filmmaker websites, pitch decks/slides, client galleries, and digital store directly from Antigravity! | Optional Drive archive in `inbox/framekit`. |
-| **Seamlift (`seamlift.com`)** | *(Seamlift has no public MCP or REST API yet)* | **Native Google Drive Auto-Version Sync (`Seamlift_Sync`)** + **Native Frame.io Import**: Antigravity uploads rendered cuts straight to `Antigravity_Creative_Bridge/Seamlift_Sync`, and Seamlift ingests them automatically as new review versions! |
+| **Framekit / Digisell (`app.digisell.io`)** | **Official Framekit MCP** (`https://framekit.ai/mcp`, OAuth 2.1 PKCE + DCR) — **130 official tools**: video reviews, client galleries, filmmaker websites, pitch decks/slides, and digital store! | Optional Drive archive in `inbox/framekit`. |
+| **Sume (`sume.com`)** | **Official Sume CLI** (`https://api.sume.com`, `sumelabs/cli`) — **115 live AI models** (images, video, lipsync, upscale, SFX, captions) with private Drive key persistence + primary/backup automatic fallback! | Optional Drive archive in `inbox/sume`. |
+| **Seamlift (`seamlift.com`)** | *(Seamlift has no public MCP or REST API yet; public share links & comments supported)* | **Native Google Drive Auto-Version Sync (`Seamlift_Sync`)** + **Native Frame.io Import**: Antigravity uploads rendered cuts straight to `Antigravity_Creative_Bridge/Seamlift_Sync`, and Seamlift ingests them automatically as new review versions! |
 | **Envato Elements** | **Official Envato MCP** (`https://app.envato.com/api/public/v1/mcp`, OAuth 2.1 PKCE + DCR) — 37 tools *(plus instant unauthenticated Guest Search at `https://mcp.envato.com/mcp` with 15 catalog tools).* | Auto-captures manual browser downloads from `elements.envato.com` + `★ ANTIGRAVITY PICK`. |
 | **Google Flow (`flow.google.com`)** | *(No official Google REST/MCP API exists)* | **Chrome Side Panel + Windows Companion:** 1-click **Fill Prompt in Flow** → you click **Generate** → automatic download capture back to Antigravity! |
 | **Artlist (`artlist.io`)** | *(Artlist MCP is currently allowlist-locked to Claude/ChatGPT/VS Code)* | Search jobs, visible-page scan, `★ ANTIGRAVITY PICK`, and auto-capture into `inbox/artlist`. |
@@ -21,13 +22,14 @@ One unified system connecting **Storyblocks**, **Freepik / Magnific**, **Frame.i
 
 ## Setup Guide
 
-### Part 1 — Official Remote MCPs (30 seconds, zero install!)
+### Part 1 — Official Remote MCPs & Sume CLI (30 seconds, zero install!)
 Ask Antigravity to run:
 ```bash
 python3 cli/creative_studio.py storyblocks auth start
 python3 cli/creative_studio.py freepik auth start
 python3 cli/creative_studio.py frameio auth start
 python3 cli/creative_studio.py framekit auth start
+python3 cli/creative_studio.py sume ensure
 python3 cli/creative_studio.py envato auth start
 ```
 Open each sign-in link in your browser, approve access with your existing account, and paste the redirected `http://127.0.0.1:.../callback?code=...` URL back into Antigravity chat. Sessions persist privately in Google Drive (`Antigravity_Creative_Bridge/_auth/`) and auto-refresh across conversations.
