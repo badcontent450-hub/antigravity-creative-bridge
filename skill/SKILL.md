@@ -2,7 +2,7 @@
 name: creative-studio-connector
 description: Unified connector between Antigravity and Storyblocks (Official MCP — LIVE, 19 tools), Freepik / Magnific (Official MCP https://mcp.magnific.com — LIVE, 326 tools), Frame.io V4 (Official Adobe MCP https://mcp.frame.io/v1/mcp — LIVE, 23 tools), Framekit / Digisell (Official MCP https://framekit.ai/mcp for app.digisell.io — LIVE, 130 tools), Sume CLI & API (https://api.sume.com — LIVE, 115 image/video/lipsync/upscale models with Drive-persisted key & automatic backup fallback), Seamlift (seamlift.com native Google Drive auto-version sync + public share link reader), Envato Elements (Official MCP + Guest Search), Google Flow / flow.google.com, Artlist / artlist.io, Motion Array / motionarray.com, and iStock / istockphoto.com (Chrome Extension v1.3.0 + Windows Tray Companion + web catalog search + Drive inbox; Getty MCP https://mcp.gettyimages.com/v1 if sales-gated API key supplied). Activate whenever the user asks to connect, search, license, download, upload, review, comment, upscale, build sites/decks/galleries, or generate images/videos using Storyblocks, Freepik, Magnific, Frame.io, Framekit, Digisell, Sume, Seamlift, Envato Elements, Artlist, Motion Array, iStock, Getty Images, or Google Flow.
 ---
-# Antigravity Creative Studio Connector v1.7.0
+# Antigravity Creative Studio Connector v1.8.0
 
 Unified connector across all studio platforms:
 1. **Storyblocks — Official Remote MCP (LIVE, 19 tools)** (`https://mcp.storyblocks.com/mcp`, OAuth 2.1 PKCE + CIMD) — direct cloud-to-cloud 4K video, image, music, and SFX search & download.
@@ -10,7 +10,7 @@ Unified connector across all studio platforms:
 3. **Frame.io V4 — Official Remote MCP (LIVE, 23 tools)** (`https://mcp.frame.io/v1/mcp`, OAuth 2.1 PKCE + DCR via Adobe IMS) — projects, folders, direct media links, uploads, version stacks, timecoded comments, review shares, metadata, and audit logs.
 4. **Framekit / Digisell (`app.digisell.io` / `framekit.ai`) — Official Remote MCP (LIVE, 130 tools)** (`https://framekit.ai/mcp`, OAuth 2.1 PKCE + DCR) — video reviews, client galleries, websites, pitch decks/slides, blog posts, and digital store/Stripe.
 5. **Sume CLI (`sume` — LIVE, 115 models)** (`https://api.sume.com`, `https://github.com/sumelabs/cli`) — AI images (`gpt-image-2.6`, `nano-banana-2.1`/`pro`, `seedream-5.5`, `flux-3-image`, `ideogram-v4.5`, `topaz-upscale` 2K–8K), AI video (`gemini-omni-flash-1.2`, `kling-4-omni`, `seedance-2.5`, `veo-3.1`, `wan-3.0-prime`, `flux-3-video`, `topaz-video`, `mirelo-sfx-2.0`), lipsync (`sync-lipsync-3`, `heygen-avatar-6`, `omnihuman-2`), and captions (`veed-subtitles`). API key(s) persist privately in Drive `_auth/sume_auth.json` with primary → backup automatic fallback.
-6. **Seamlift (`seamlift.com`)** — native Google Drive auto-version sync (`Antigravity_Creative_Bridge/Seamlift_Sync`, `seamlift push <file>`) + Frame.io import + public share link JSON reader (`GET https://api.seamlift.com/share/<id>` and `/comments`).
+6. **Seamlift (`seamlift.com` — Zero-PC Cloud Workflow)** — streaming Google Drive auto-version sync (`seamlift push`, `seamlift ls` in `Antigravity_Creative_Bridge/Seamlift_Sync`) + public share link reader (`seamlift read <share_url>` for metadata, timecoded comments, ranges, to-dos, vector drawings, optional video download & annotated frame rendering).
 7. **Envato Elements** — instant unauthenticated Guest Search (`https://mcp.envato.com/mcp`, 15 tools) + Chrome Extension download auto-sync.
 8. **Google Flow (`flow.google.com`), Artlist (`artlist.io`), Motion Array (`motionarray.com`) & iStock (`istockphoto.com`)** — Chrome Extension v1.3.0 Side Panel + Windows Tray Companion (`127.0.0.1:48921`) + public catalog discovery via web search. Motion Array has no official MCP/REST API (behind Cloudflare WAF — never bypass). iStock shares Getty Images MCP (`https://mcp.gettyimages.com/v1`) & API v3 (`https://api.gettyimages.com/v3`), which require a sales-gated API key + secret from a Getty Images account representative (no self-service DCR).
 
@@ -114,10 +114,25 @@ $CS sume exec -- run seedance-2-mini "a paper boat" -d 4 -r 480p --max-usd 0.50 
 
 ---
 
-## 7. Seamlift (`seamlift.com`) Native Drive Sync & Public Share Reader
+## 7. Seamlift (`seamlift.com`) Zero-PC Drive Sync & Public Share Reader
+
+> **Zero PC required:** Both workflows run cloud-to-cloud from the Antigravity VM. Seamlift has no official MCP server or public write API (Firebase auth), so creating projects, toggling share links, resolving comments, and clicking Publish stay 1 click in Seamlift's web/mobile browser UI. For public share reading, keep the share link unlocked with **Show comments** enabled (and **Allow downloads** enabled when downloading video or rendering drawing frames).
 
 ```bash
-$CS seamlift push /tmp/my_cut_v2.mp4 --subfolder "Project_Name"
+# 1. Push a rendered cut straight to Antigravity_Creative_Bridge/Seamlift_Sync (streams from disk, 0 MB on PC)
+$CS seamlift push /tmp/my_cut_v2.mp4 --subfolder "Client/Project_Name"
+$CS seamlift push /tmp/my_cut_v2.mp4 --filename "Spotter_Ep04_V2.mp4"
+
+# 2. List synced files / project subfolders inside Seamlift_Sync
+$CS seamlift ls
+$CS seamlift ls --subfolder "Client/Project_Name"
+
+# 3. Read metadata, timestamps, ranges, to-dos & vector drawings from any Seamlift share link
+$CS seamlift read "https://seamlift.com/share/<id>" --markdown
+$CS seamlift read "https://seamlift.com/share/<id>" --open-only --no-points
+$CS seamlift read "https://seamlift.com/share/<id>" --download --out /tmp/creative_studio/seamlift
+$CS seamlift read "https://seamlift.com/share/<id>" --render-drawings --save-json /tmp/creative_studio/review.json
+$CS seamlift read "https://seamlift.com/share/<id>" --render-drawings --video /tmp/local_cut.mp4
 ```
 
 ---

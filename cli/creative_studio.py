@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.7.0)
+Antigravity Creative Studio Connector CLI (v1.8.0)
 ===================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
@@ -20,8 +20,9 @@ Unified studio connector for Antigravity:
 5. Sume CLI & API (https://api.sume.com — https://github.com/sumelabs/cli)
    - Persistent API key(s) stored privately in Drive _auth/sume_auth.json (primary + optional backup fallback)
    - 115 live AI image, video, lipsync, upscale, SFX & caption models
-6. Seamlift (https://seamlift.com/) Native Drive & Frame.io Sync
-   - Push rendered cuts straight into Antigravity_Creative_Bridge/Seamlift_Sync for auto-version sync
+6. Seamlift (https://seamlift.com/) Zero-PC Drive Sync & Public Share Reader
+   - Push/list cuts straight in Antigravity_Creative_Bridge/Seamlift_Sync (streaming upload, 0 MB on PC)
+   - Read public share link metadata, timecoded comments, ranges, to-dos, drawings & optional video download
 7. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp) + Guest Search
 8. Google Flow, Artlist, Motion Array & iStock (istockphoto.com) Browser Companion Bridge
 """
@@ -33,6 +34,7 @@ import base64
 import datetime
 import hashlib
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -53,7 +55,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -90,6 +92,8 @@ SUME_API_BASE_URL = "https://api.sume.com"
 SUME_INSTALL_URL = "https://raw.githubusercontent.com/sumelabs/cli/main/install.sh"
 SUME_LOCAL_AUTH_PATH = Path.home() / ".config" / "antigravity-creative-studio" / "sume_auth.json"
 SUME_DRIVE_AUTH_NAME = "sume_auth.json"
+
+SEAMLIFT_API_BASE_URL = "https://api.seamlift.com"
 
 # Local secure config directory
 CONFIG_DIR = Path.home() / ".config" / "antigravity-creative-studio"
@@ -373,6 +377,86 @@ def drive_mkdir(name: str, parent_id: str) -> str:
     if not m:
         raise RuntimeError(f"Could not parse created folder ID from: {out}")
     return m.group(1)
+
+
+def _split_drive_subpath(subpath: str) -> List[str]:
+    parts = [seg.strip() for seg in re.split(r"[/\\]+", (subpath or "").strip()) if seg.strip()]
+    for seg in parts:
+        if seg in (".", ".."):
+            raise RuntimeError(f"Invalid subfolder segment: {seg!r}")
+    return parts
+
+
+def drive_mkdir_path(subpath: str, parent_id: str) -> str:
+    cur = parent_id
+    for seg in _split_drive_subpath(subpath):
+        cur = drive_mkdir(seg, cur)
+    return cur
+
+
+def drive_find_subfolder(subpath: str, parent_id: str) -> Optional[str]:
+    cur = parent_id
+    for seg in _split_drive_subpath(subpath):
+        items = drive_list_folder(cur)
+        existing = next(
+            (it for it in items if it.get("name") == seg and it.get("mimeType") == "application/vnd.google-apps.folder"),
+            None,
+        )
+        if not existing:
+            return None
+        cur = existing["id"]
+    return cur
+
+
+def drive_upsert_path(
+    folder_id: str,
+    src_path: Path,
+    filename: Optional[str] = None,
+    mime_type: Optional[str] = None,
+) -> Tuple[Optional[str], str]:
+    """Stream-upload or update a file from disk without loading it into RAM."""
+    if not drive_available():
+        raise RuntimeError("gdrive CLI not found. Ensure the Google Drive plugin is connected.")
+    if not src_path.is_file():
+        raise RuntimeError(f"File not found: {src_path}")
+    target_name = Path(filename).name if filename else src_path.name
+    if not target_name or target_name in (".", ".."):
+        raise RuntimeError(f"Invalid target filename: {filename!r}")
+    if mime_type is None:
+        guessed, _ = mimetypes.guess_type(target_name)
+        mime_type = guessed
+
+    items = drive_list_folder(folder_id)
+    existing = next(
+        (it for it in items if it.get("name") == target_name and it.get("mimeType") != "application/vnd.google-apps.folder"),
+        None,
+    )
+    if existing:
+        args = ["mutate", "update", existing["id"], str(src_path)]
+        if mime_type:
+            args += ["--mime-type", mime_type]
+        run_gdrive(args)
+        return existing["id"], "updated"
+
+    tmp_dir: Optional[Path] = None
+    upload_path = src_path
+    try:
+        if target_name != src_path.name:
+            tmp_dir = Path(tempfile.mkdtemp(prefix="ag_creative_up_"))
+            upload_path = tmp_dir / target_name
+            try:
+                os.link(src_path, upload_path)
+            except OSError:
+                shutil.copy2(src_path, upload_path)
+        args = ["mutate", "upload", str(upload_path), "--parent", folder_id]
+        if mime_type:
+            args += ["--mime-type", mime_type]
+        out = run_gdrive(args)
+        m = UPLOAD_ID_RE.search(out)
+        return (m.group(1) if m else None), "created"
+    finally:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def drive_trash_named(folder_id: str, filename: str) -> bool:
@@ -1496,10 +1580,13 @@ def cmd_status(args: argparse.Namespace) -> int:
         "framekit_digisell_mcp": fk_status,
         "sume_cli": sume_status,
         "seamlift_drive_sync": {
-            "status": "ready_via_google_drive",
+            "status": "ready_zero_pc",
+            "official_mcp_available": False,
             "folder_name": "Antigravity_Creative_Bridge/Seamlift_Sync",
+            "folder_id": DRIVE_FOLDERS["seamlift_sync"],
             "folder_url": f"https://drive.google.com/drive/folders/{DRIVE_FOLDERS['seamlift_sync']}",
-            "note": "Link this Drive folder inside Seamlift so cuts pushed via `seamlift push` auto-arrive as new review versions.",
+            "commands": ["seamlift push", "seamlift ls", "seamlift read"],
+            "note": "Zero-PC cloud workflow: push cuts via `seamlift push`, list synced files via `seamlift ls`, and read comments/timestamps/to-dos/drawings via `seamlift read <share_url>`.",
         },
         "envato_mcp": {
             **env_status,
@@ -1528,28 +1615,681 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# Seamlift (https://seamlift.com/) Zero-PC Drive Sync & Public Share Reader
+# ---------------------------------------------------------------------------
+
+SEAMLIFT_SHARE_URL_RE = re.compile(
+    r"^https?://(?:www\.|app\.)?seamlift\.com/share/([A-Za-z0-9_-]{8,128})(?:[/?#].*)?$",
+    re.IGNORECASE,
+)
+SEAMLIFT_SHARE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+
+
+def parse_seamlift_share_id(url_or_id: str) -> str:
+    raw = (url_or_id or "").strip()
+    m = SEAMLIFT_SHARE_URL_RE.match(raw)
+    if m:
+        return m.group(1)
+    if SEAMLIFT_SHARE_ID_RE.match(raw):
+        return raw
+    raise RuntimeError(
+        f"Invalid Seamlift share URL or ID: {url_or_id!r}. "
+        "Expected https://seamlift.com/share/<id> or a share UUID."
+    )
+
+
+def format_seamlift_tc(seconds: Optional[float]) -> Optional[str]:
+    if seconds is None:
+        return None
+    try:
+        val = max(0.0, float(seconds))
+    except (TypeError, ValueError):
+        return None
+    total_cs = int(round(val * 100))
+    cs = total_cs % 100
+    total_s = total_cs // 100
+    s = total_s % 60
+    total_m = total_s // 60
+    m = total_m % 60
+    h = total_m // 60
+    if h > 0:
+        return f"{h:02d}:{m:02d}:{s:02d}.{cs:02d}"
+    return f"{m:02d}:{s:02d}.{cs:02d}"
+
+
+def parse_seamlift_drawing(raw: Any) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Return (parsed_drawing_dict, summary_dict) from Seamlift drawing_data."""
+    if raw is None or raw == "":
+        return None, None
+    data = raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return None, {"parse_error": "invalid_json", "raw_length": len(raw)}
+    if not isinstance(data, dict):
+        return None, {"parse_error": "unexpected_type", "type": type(data).__name__}
+
+    paths = data.get("paths")
+    if not isinstance(paths, list):
+        paths = []
+    colors: List[str] = []
+    total_points = 0
+    min_x: Optional[float] = None
+    max_x: Optional[float] = None
+    min_y: Optional[float] = None
+    max_y: Optional[float] = None
+    outside_frame = False
+
+    for p in paths:
+        if not isinstance(p, dict):
+            continue
+        c = p.get("color")
+        if isinstance(c, str) and c and c not in colors:
+            colors.append(c)
+        pts = p.get("points")
+        if not isinstance(pts, list):
+            continue
+        for pt in pts:
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                try:
+                    x, y = float(pt[0]), float(pt[1])
+                except (TypeError, ValueError):
+                    continue
+                total_points += 1
+                min_x = x if min_x is None else min(min_x, x)
+                max_x = x if max_x is None else max(max_x, x)
+                min_y = y if min_y is None else min(min_y, y)
+                max_y = y if max_y is None else max(max_y, y)
+                if x < 0.0 or x > 1.0 or y < 0.0 or y > 1.0:
+                    outside_frame = True
+
+    extra_keys = [k for k in data.keys() if k != "paths"]
+    if not paths and not extra_keys:
+        return None, None
+
+    summary: Dict[str, Any] = {
+        "path_count": len(paths),
+        "point_count": total_points,
+        "colors": colors,
+        "outside_frame": outside_frame,
+    }
+    if min_x is not None and max_x is not None and min_y is not None and max_y is not None:
+        summary["bbox"] = {
+            "min_x": round(min_x, 4),
+            "min_y": round(min_y, 4),
+            "max_x": round(max_x, 4),
+            "max_y": round(max_y, 4),
+        }
+    if extra_keys:
+        summary["extra_keys"] = extra_keys
+    return data, summary
+
+
+def _download_seamlift_video(share_id: str, out_dir: Path, original_name: str) -> Dict[str, Any]:
+    dl_endpoint = f"{SEAMLIFT_API_BASE_URL}/share/{urllib.parse.quote(share_id, safe='')}/download"
+    status, _, payload = http_json(dl_endpoint, timeout=30.0)
+    if status != 200 or not isinstance(payload, dict):
+        raise RuntimeError(f"Seamlift download endpoint returned HTTP {status}")
+    signed_url = ((payload.get("data") or {}) if isinstance(payload.get("data"), dict) else {}).get("url")
+    if not isinstance(signed_url, str) or not signed_url.startswith("https://"):
+        raise RuntimeError("Seamlift download endpoint did not return a valid HTTPS URL")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = Path(original_name or f"seamlift_{share_id}.mp4").name
+    if not safe_name or safe_name in (".", ".."):
+        safe_name = f"seamlift_{share_id}.mp4"
+    dest = out_dir / safe_name
+    tmp = dest.with_suffix(dest.suffix + ".part")
+
+    req = urllib.request.Request(signed_url, headers={"User-Agent": f"Antigravity-Creative-Studio/{VERSION}"})
+    h = hashlib.sha256()
+    written = 0
+    try:
+        with urllib.request.urlopen(req, timeout=300.0) as resp, open(tmp, "wb") as f:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+                h.update(chunk)
+                written += len(chunk)
+        tmp.replace(dest)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        raise
+
+    return {
+        "path": str(dest),
+        "filename": safe_name,
+        "size_bytes": written,
+        "sha256": h.hexdigest().lower(),
+    }
+
+
+def _parse_hex_color(color: Any, default: Tuple[int, int, int] = (224, 17, 95)) -> Tuple[int, int, int]:
+    if not isinstance(color, str):
+        return default
+    c = color.strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    if len(c) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in c):
+        return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
+    return default
+
+
+def _render_seamlift_drawings(
+    video_path: Path,
+    comments: List[Dict[str, Any]],
+    out_dir: Path,
+) -> Dict[str, Any]:
+    drawing_comments = [
+        (idx, c) for idx, c in enumerate(comments, start=1)
+        if isinstance(c.get("drawing"), dict) and c["drawing"].get("paths")
+    ]
+    if not drawing_comments:
+        return {"rendered": [], "contact_sheet": None, "note": "No vector drawings found in comments."}
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return {"rendered": [], "contact_sheet": None, "warning": "ffmpeg not found on PATH; skipped drawing render."}
+    try:
+        from PIL import Image, ImageDraw, ImageFont  # type: ignore
+    except ImportError:
+        return {"rendered": [], "contact_sheet": None, "warning": "Pillow (PIL) not installed; skipped drawing render."}
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rendered_paths: List[Dict[str, Any]] = []
+    pil_tiles: List[Any] = []
+
+    font = None
+    for font_candidate in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ):
+        if os.path.isfile(font_candidate):
+            try:
+                font = ImageFont.truetype(font_candidate, 24)
+                break
+            except Exception:
+                pass
+    if font is None:
+        font = ImageFont.load_default()
+
+    for idx, c in drawing_comments:
+        ts = float(c.get("timestamp_secs") or 0.0)
+        ts = max(0.0, ts)
+        tc_label = c.get("timestamp_tc") or format_seamlift_tc(ts) or "00:00.00"
+        tc_slug = re.sub(r"[^0-9]+", "_", tc_label).strip("_")
+        raw_frame = out_dir / f"_raw_{idx:02d}_{tc_slug}.png"
+        out_img = out_dir / f"drawing_{idx:02d}_{tc_slug}.png"
+
+        try:
+            proc = subprocess.run(
+                [ffmpeg_bin, "-y", "-loglevel", "error", "-ss", f"{ts:.3f}", "-i", str(video_path), "-frames:v", "1", str(raw_frame)],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0 or not raw_frame.is_file() or raw_frame.stat().st_size == 0:
+                subprocess.run(
+                    [ffmpeg_bin, "-y", "-loglevel", "error", "-sseof", "-0.1", "-i", str(video_path), "-frames:v", "1", str(raw_frame)],
+                    capture_output=True,
+                    text=True,
+                )
+            if not raw_frame.is_file() or raw_frame.stat().st_size == 0:
+                rendered_paths.append({"comment_index": idx, "comment_id": c["id"], "error": "frame_extract_failed"})
+                continue
+
+            with Image.open(raw_frame) as im_in:
+                frame = im_in.convert("RGB")
+            fw, fh = frame.size
+            paths = c["drawing"].get("paths") or []
+
+            # Compute padding if strokes extend outside normalized [0, 1] video frame
+            summary = c.get("drawing_summary") or {}
+            bbox = summary.get("bbox") or {}
+            pad_l = int(max(0.0, -float(bbox.get("min_x", 0.0))) * fw)
+            pad_r = int(max(0.0, float(bbox.get("max_x", 1.0)) - 1.0) * fw)
+            pad_t = int(max(0.0, -float(bbox.get("min_y", 0.0))) * fh)
+            pad_b = int(max(0.0, float(bbox.get("max_y", 1.0)) - 1.0) * fh)
+            if any((pad_l, pad_r, pad_t, pad_b)):
+                margin = max(24, int(min(fw, fh) * 0.04))
+                pad_l = min(fw, pad_l + margin)
+                pad_r = min(fw, pad_r + margin)
+                pad_t = min(fh, pad_t + margin)
+                pad_b = min(fh, pad_b + margin)
+
+            banner_h = 56
+            cw = fw + pad_l + pad_r
+            ch = fh + pad_t + pad_b + banner_h
+            canvas = Image.new("RGB", (cw, ch), (18, 20, 26))
+            canvas.paste(frame, (pad_l, banner_h + pad_t))
+            draw = ImageDraw.Draw(canvas)
+
+            # Frame outline when padded so out-of-frame strokes are unmistakable
+            if any((pad_l, pad_r, pad_t, pad_b)):
+                draw.rectangle(
+                    [pad_l, banner_h + pad_t, pad_l + fw - 1, banner_h + pad_t + fh - 1],
+                    outline=(120, 130, 150),
+                    width=2,
+                )
+
+            scale_ref = max(1.0, fw / 420.0)
+            for p in paths:
+                if not isinstance(p, dict):
+                    continue
+                rgb = _parse_hex_color(p.get("color"))
+                try:
+                    raw_w = float(p.get("width", 3))
+                except (TypeError, ValueError):
+                    raw_w = 3.0
+                stroke_w = max(3, int(round(raw_w * scale_ref)))
+                pts_px: List[Tuple[float, float]] = []
+                for pt in p.get("points") or []:
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                        try:
+                            px = pad_l + float(pt[0]) * fw
+                            py = banner_h + pad_t + float(pt[1]) * fh
+                            pts_px.append((px, py))
+                        except (TypeError, ValueError):
+                            continue
+                if len(pts_px) >= 2:
+                    draw.line(pts_px, fill=rgb, width=stroke_w, joint="curve")
+                rad = stroke_w / 2.0
+                for px, py in pts_px:
+                    draw.ellipse([px - rad, py - rad, px + rad, py + rad], fill=rgb)
+
+            # Top label strip
+            draw.rectangle([0, 0, cw, banner_h], fill=(24, 27, 36))
+            status_tag = "DONE" if c.get("resolved") else (c.get("issue_status") or c.get("kind") or "note").upper()
+            label_text = f"#{idx} | {c.get('range_label') or tc_label} | {c.get('author') or 'Anon'} [{status_tag}] — {(c.get('text') or '').replace(chr(10), ' ')[:80]}"
+            draw.text((16, 14), label_text, fill=(245, 247, 250), font=font)
+
+            canvas.save(out_img, format="PNG")
+            rendered_paths.append(
+                {
+                    "comment_index": idx,
+                    "comment_id": c["id"],
+                    "timestamp_tc": tc_label,
+                    "text": c.get("text") or "",
+                    "path": str(out_img),
+                    "padded_for_out_of_frame_strokes": bool(any((pad_l, pad_r, pad_t, pad_b))),
+                }
+            )
+            thumb = canvas.copy()
+            thumb.thumbnail((720, 1280))
+            pil_tiles.append(thumb)
+        finally:
+            if raw_frame.exists():
+                raw_frame.unlink()
+
+    contact_sheet_path: Optional[str] = None
+    if pil_tiles:
+        cols = min(3, len(pil_tiles))
+        rows = (len(pil_tiles) + cols - 1) // cols
+        cell_w = max(t.width for t in pil_tiles)
+        cell_h = max(t.height for t in pil_tiles)
+        gap = 16
+        sheet = Image.new("RGB", (cols * cell_w + (cols + 1) * gap, rows * cell_h + (rows + 1) * gap), (12, 14, 18))
+        for i, tile in enumerate(pil_tiles):
+            r, col = divmod(i, cols)
+            ox = gap + col * (cell_w + gap) + (cell_w - tile.width) // 2
+            oy = gap + r * (cell_h + gap) + (cell_h - tile.height) // 2
+            sheet.paste(tile, (ox, oy))
+        cs_file = out_dir / "drawings_contact_sheet.jpg"
+        sheet.save(cs_file, format="JPEG", quality=90)
+        contact_sheet_path = str(cs_file)
+
+    return {"rendered": rendered_paths, "contact_sheet": contact_sheet_path}
+
+
+def _format_seamlift_markdown(result: Dict[str, Any]) -> str:
+    ver = result.get("version") or {}
+    summary = result.get("summary") or {}
+    lines = [
+        f"### Seamlift Review — `{ver.get('original_name') or result.get('share_id')}`",
+        f"- **Share URL:** {result.get('share_url')}",
+    ]
+    if result.get("locked"):
+        lines.append("- **Status:** Locked (password-protected share link)")
+        return "\n".join(lines)
+    dims = f"{ver.get('video_width')}x{ver.get('video_height')}" if ver.get("video_width") and ver.get("video_height") else "unknown"
+    dur_tc = format_seamlift_tc(ver.get("video_duration_secs")) or "unknown"
+    size_mb = f"{ver['file_size'] / (1024 * 1024):.2f} MB" if isinstance(ver.get("file_size"), (int, float)) else "unknown"
+    lines.append(f"- **Video:** {dims} · {dur_tc} · {size_mb} · downloads `{'on' if (result.get('link') or {}).get('allow_downloads') else 'off'}`")
+    lines.append(
+        f"- **Counts:** {summary.get('total_comments', 0)} total · "
+        f"{summary.get('open_count', 0)} open · "
+        f"{summary.get('todo_count', 0)} todo · "
+        f"{summary.get('range_comment_count', 0)} range · "
+        f"{summary.get('drawing_count', 0)} with drawings"
+    )
+    comments = result.get("comments") or []
+    if not comments:
+        lines.append("\n_No comments matching filter._")
+    else:
+        lines.append("")
+        lines.append("| # | Timecode / Range | Author | Status | Drawing | Comment |")
+        lines.append("|---:|---|---|---|---|---|")
+        for idx, c in enumerate(comments, start=1):
+            tc = c.get("range_label") or c.get("timestamp_tc") or "General"
+            author = (c.get("author") or "Anonymous").replace("|", "\\|")
+            st = "resolved" if c.get("resolved") else (c.get("issue_status") or c.get("kind") or "note")
+            if c.get("reply_to"):
+                st = f"reply · {st}"
+            ds = c.get("drawing_summary") or {}
+            if c.get("has_drawing"):
+                cols = ",".join(ds.get("colors") or [])
+                draw_txt = f"Yes ({ds.get('path_count', 0)} path, {cols})" if cols else f"Yes ({ds.get('path_count', 0)} path)"
+            else:
+                draw_txt = "—"
+            body = (c.get("text") or "").replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+            lines.append(f"| {idx} | `{tc}` | {author} | `{st}` | {draw_txt} | {body} |")
+    if result.get("download"):
+        lines.append(f"\n- **Downloaded video:** `{result['download']['path']}` ({result['download']['size_bytes'] / (1024 * 1024):.2f} MB)")
+    if (result.get("rendered_drawings") or {}).get("contact_sheet"):
+        lines.append(f"- **Drawing contact sheet:** `{result['rendered_drawings']['contact_sheet']}`")
+    return "\n".join(lines)
+
+
 def cmd_seamlift_push(args: argparse.Namespace) -> int:
     src = Path(args.file)
     if not src.is_file():
         raise RuntimeError(f"File not found: {src}")
     target_folder_id = DRIVE_FOLDERS["seamlift_sync"]
-    if args.subfolder:
-        target_folder_id = drive_mkdir(args.subfolder, target_folder_id)
-    fname = args.filename or src.name
-    fid = drive_upsert_file(target_folder_id, fname, src.read_bytes())
+    subfolder_clean = "/".join(_split_drive_subpath(args.subfolder)) if args.subfolder else ""
+    if subfolder_clean:
+        target_folder_id = drive_mkdir_path(subfolder_clean, target_folder_id)
+    fname = Path(args.filename).name if args.filename else src.name
+    mime_type = args.mime_type or mimetypes.guess_type(fname)[0]
+    fid, action = drive_upsert_path(target_folder_id, src, filename=fname, mime_type=mime_type)
     print(
         json.dumps(
             {
                 "status": "uploaded_to_seamlift_sync",
+                "action": action,
                 "filename": fname,
+                "subfolder": subfolder_clean or None,
+                "mime_type": mime_type,
                 "size_bytes": src.stat().st_size,
                 "sha256": sha256_file(src),
                 "drive_file_id": fid,
+                "drive_file_url": f"https://drive.google.com/file/d/{fid}/view" if fid else None,
+                "drive_folder_id": target_folder_id,
                 "drive_folder_url": f"https://drive.google.com/drive/folders/{target_folder_id}",
+                "note": "Uploaded directly cloud-to-cloud (0 MB on PC). Seamlift picks up new files from linked Google Drive folders automatically.",
             },
             indent=2,
         )
     )
+    return 0
+
+
+def cmd_seamlift_ls(args: argparse.Namespace) -> int:
+    target_folder_id = DRIVE_FOLDERS["seamlift_sync"]
+    subfolder_clean = "/".join(_split_drive_subpath(args.subfolder)) if args.subfolder else ""
+    if subfolder_clean:
+        found = drive_find_subfolder(subfolder_clean, target_folder_id)
+        if not found:
+            print(
+                json.dumps(
+                    {
+                        "folder": f"Antigravity_Creative_Bridge/Seamlift_Sync/{subfolder_clean}",
+                        "exists": False,
+                        "count": 0,
+                        "items": [],
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+        target_folder_id = found
+    items = drive_list_folder(target_folder_id)
+    cleaned: List[Dict[str, Any]] = []
+    for it in items:
+        is_folder = it.get("mimeType") == "application/vnd.google-apps.folder"
+        fid = it.get("id")
+        cleaned.append(
+            {
+                "id": fid,
+                "name": it.get("name"),
+                "type": "folder" if is_folder else "file",
+                "mimeType": it.get("mimeType"),
+                "size": it.get("size"),
+                "modifiedTime": it.get("modifiedTime"),
+                "url": (
+                    f"https://drive.google.com/drive/folders/{fid}"
+                    if is_folder
+                    else f"https://drive.google.com/file/d/{fid}/view"
+                ) if fid else None,
+            }
+        )
+    cleaned.sort(key=lambda x: (0 if x["type"] == "folder" else 1, (x.get("name") or "").lower()))
+    print(
+        json.dumps(
+            {
+                "folder": (
+                    f"Antigravity_Creative_Bridge/Seamlift_Sync/{subfolder_clean}"
+                    if subfolder_clean
+                    else "Antigravity_Creative_Bridge/Seamlift_Sync"
+                ),
+                "folder_id": target_folder_id,
+                "folder_url": f"https://drive.google.com/drive/folders/{target_folder_id}",
+                "exists": True,
+                "count": len(cleaned),
+                "items": cleaned,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_seamlift_read(args: argparse.Namespace) -> int:
+    share_id = parse_seamlift_share_id(args.share)
+    share_url = f"https://seamlift.com/share/{share_id}"
+    quoted_id = urllib.parse.quote(share_id, safe="")
+
+    status, _, share_resp = http_json(f"{SEAMLIFT_API_BASE_URL}/share/{quoted_id}", timeout=30.0)
+    if status == 404:
+        raise RuntimeError(f"Seamlift share link not found or revoked (HTTP 404): {share_url}")
+    if status != 200 or not isinstance(share_resp, dict):
+        raise RuntimeError(f"Failed to read Seamlift share link (HTTP {status}): {share_resp!r}")
+
+    data = share_resp.get("data") if isinstance(share_resp.get("data"), dict) else {}
+    locked = bool(data.get("locked"))
+    link = data.get("link") if isinstance(data.get("link"), dict) else {}
+    version = data.get("version") if isinstance(data.get("version"), dict) else {}
+
+    if locked:
+        out = {
+            "status": "locked",
+            "share_id": share_id,
+            "share_url": share_url,
+            "locked": True,
+            "note": "This Seamlift share link is password-protected. Remove the password or share an unlocked review link to read comments via the public endpoint.",
+        }
+        if args.save_json:
+            Path(args.save_json).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.save_json).write_text(json.dumps(out, indent=2), encoding="utf-8")
+        print(_format_seamlift_markdown(out) if args.markdown else json.dumps(out, indent=2))
+        return 0
+
+    raw_comments: List[Dict[str, Any]] = []
+    comments_visible = link.get("show_comments", True) is not False
+    if comments_visible:
+        c_status, _, c_resp = http_json(f"{SEAMLIFT_API_BASE_URL}/share/{quoted_id}/comments", timeout=30.0)
+        if c_status == 200 and isinstance(c_resp, dict) and isinstance(c_resp.get("data"), list):
+            raw_comments = [c for c in c_resp["data"] if isinstance(c, dict)]
+        elif c_status not in (200, 403):
+            raise RuntimeError(f"Failed to fetch Seamlift comments (HTTP {c_status})")
+
+    parsed_comments: List[Dict[str, Any]] = []
+    for c in raw_comments:
+        ts = c.get("timestamp_secs")
+        end_ts = c.get("drawing_end_secs")
+        ts_num = float(ts) if isinstance(ts, (int, float)) else None
+        end_num = float(end_ts) if isinstance(end_ts, (int, float)) else None
+        tc = format_seamlift_tc(ts_num)
+        end_tc = format_seamlift_tc(end_num)
+        range_label: Optional[str] = None
+        if tc is not None and end_tc is not None and end_num is not None and ts_num is not None and end_num > ts_num:
+            range_label = f"{tc} -> {end_tc}"
+        elif tc is not None:
+            range_label = tc
+
+        author_obj = c.get("author") if isinstance(c.get("author"), dict) else {}
+        author_name = author_obj.get("name") or c.get("guest_name") or "Anonymous"
+        drawing_obj, drawing_summary = parse_seamlift_drawing(c.get("drawing_data"))
+        resolved = bool(c.get("resolved"))
+        issue_status = c.get("issue_status")
+        is_open = (not resolved) and (str(issue_status or "").lower() not in ("done", "resolved", "closed"))
+
+        item: Dict[str, Any] = {
+            "id": c.get("id"),
+            "timestamp_secs": ts_num,
+            "timestamp_tc": tc,
+            "end_secs": end_num,
+            "end_tc": end_tc,
+            "range_label": range_label,
+            "text": c.get("text") or "",
+            "kind": c.get("kind"),
+            "author": author_name,
+            "is_anonymous": bool(c.get("is_anonymous")),
+            "resolved": resolved,
+            "issue_status": issue_status,
+            "is_open": is_open,
+            "reply_to": c.get("reply_to"),
+            "created_at": c.get("created_at"),
+            "attachments": c.get("attachments") or [],
+            "model_pin": c.get("model_pin"),
+            "has_drawing": drawing_obj is not None,
+            "drawing_summary": drawing_summary,
+            "drawing": drawing_obj,
+        }
+        parsed_comments.append(item)
+
+    parsed_comments.sort(
+        key=lambda x: (
+            1 if x["timestamp_secs"] is None else 0,
+            x["timestamp_secs"] if x["timestamp_secs"] is not None else 0.0,
+            x.get("created_at") or "",
+        )
+    )
+
+    if args.open_only:
+        filtered_comments = [c for c in parsed_comments if c["is_open"]]
+    else:
+        filtered_comments = parsed_comments
+
+    out_dir = Path(args.out) if args.out else Path("/tmp/creative_studio/seamlift") / share_id
+    download_info: Optional[Dict[str, Any]] = None
+    video_for_render: Optional[Path] = Path(args.video) if args.video else None
+    if video_for_render is not None and not video_for_render.is_file():
+        raise RuntimeError(f"--video file not found: {video_for_render}")
+
+    if args.download:
+        if not link.get("allow_downloads", False):
+            raise RuntimeError(
+                "Downloads are disabled on this Seamlift share link (`allow_downloads: false`). "
+                "Enable downloads in Seamlift Share settings or pass --video <local_path>."
+            )
+        download_info = _download_seamlift_video(
+            share_id,
+            out_dir,
+            str(version.get("original_name") or f"seamlift_{share_id}.mp4"),
+        )
+        video_for_render = Path(download_info["path"])
+
+    rendered_drawings: Optional[Dict[str, Any]] = None
+    if args.render_drawings:
+        if video_for_render is None:
+            if link.get("allow_downloads", False):
+                download_info = _download_seamlift_video(
+                    share_id,
+                    out_dir,
+                    str(version.get("original_name") or f"seamlift_{share_id}.mp4"),
+                )
+                video_for_render = Path(download_info["path"])
+            else:
+                rendered_drawings = {
+                    "rendered": [],
+                    "contact_sheet": None,
+                    "warning": "Cannot render drawing frames without video (allow_downloads is false and --video not provided).",
+                }
+        if video_for_render is not None:
+            rendered_drawings = _render_seamlift_drawings(video_for_render, filtered_comments, out_dir / "drawings")
+
+    if args.no_points:
+        for c in filtered_comments:
+            if isinstance(c.get("drawing"), dict):
+                c["drawing"] = {
+                    "paths": [
+                        {k: v for k, v in p.items() if k != "points"}
+                        for p in (c["drawing"].get("paths") or [])
+                        if isinstance(p, dict)
+                    ]
+                }
+
+    summary = {
+        "total_comments": len(parsed_comments),
+        "returned_comments": len(filtered_comments),
+        "open_count": sum(1 for c in parsed_comments if c["is_open"]),
+        "resolved_count": sum(1 for c in parsed_comments if not c["is_open"]),
+        "todo_count": sum(1 for c in parsed_comments if str(c.get("issue_status") or "").lower() == "todo" and not c["resolved"]),
+        "in_progress_count": sum(1 for c in parsed_comments if str(c.get("issue_status") or "").lower() == "in_progress" and not c["resolved"]),
+        "range_comment_count": sum(
+            1 for c in parsed_comments
+            if c["end_secs"] is not None and c["timestamp_secs"] is not None and c["end_secs"] > c["timestamp_secs"]
+        ),
+        "drawing_count": sum(1 for c in parsed_comments if c["has_drawing"]),
+        "reply_count": sum(1 for c in parsed_comments if c.get("reply_to")),
+    }
+
+    result: Dict[str, Any] = {
+        "status": "ok",
+        "share_id": share_id,
+        "share_url": share_url,
+        "locked": False,
+        "link": {
+            "id": link.get("id") or share_id,
+            "show_comments": comments_visible,
+            "allow_anonymous_comments": bool(link.get("allow_anonymous_comments")),
+            "allow_downloads": bool(link.get("allow_downloads")),
+        },
+        "version": {
+            "id": version.get("id"),
+            "original_name": version.get("original_name"),
+            "content_type": version.get("content_type"),
+            "file_size": version.get("file_size"),
+            "video_duration_secs": version.get("video_duration_secs"),
+            "video_duration_tc": format_seamlift_tc(version.get("video_duration_secs")),
+            "video_width": version.get("video_width"),
+            "video_height": version.get("video_height"),
+            "available_renditions": version.get("available_renditions"),
+            "proxy_status": version.get("proxy_status"),
+            "label": version.get("label"),
+            "notes": version.get("notes"),
+            "created_at": version.get("created_at"),
+        },
+        "summary": summary,
+        "comments": filtered_comments,
+    }
+    if download_info is not None:
+        result["download"] = download_info
+    if rendered_drawings is not None:
+        result["rendered_drawings"] = rendered_drawings
+
+    if args.save_json:
+        save_path = Path(args.save_json)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        save_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+
+    if args.markdown:
+        print(_format_seamlift_markdown(result))
+    else:
+        print(json.dumps(result, indent=2))
     return 0
 
 
@@ -1984,14 +2724,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_sx.add_argument("sume_args", nargs=argparse.REMAINDER)
     p_sx.set_defaults(func=cmd_sume_exec)
 
-    # Seamlift Native Drive Sync
-    p_sl = sub.add_parser("seamlift", help="Seamlift (seamlift.com) native Google Drive folder sync commands")
+    # Seamlift Zero-PC Drive Sync & Public Share Reader
+    p_sl = sub.add_parser("seamlift", help="Seamlift (seamlift.com) zero-PC Google Drive sync & public share reader")
     s_sl = p_sl.add_subparsers(dest="seamlift_cmd", required=True)
-    p_slp = s_sl.add_parser("push", help="Upload a cut to Antigravity_Creative_Bridge/Seamlift_Sync for Seamlift auto-version sync")
+
+    p_slp = s_sl.add_parser("push", help="Stream-upload a cut straight to Antigravity_Creative_Bridge/Seamlift_Sync (0 MB on PC)")
     p_slp.add_argument("file", help="Local video/media file path to upload")
-    p_slp.add_argument("--subfolder", default="", help="Optional project subfolder inside Seamlift_Sync")
+    p_slp.add_argument("--subfolder", default="", help="Optional project subfolder (supports nested Client/Project)")
     p_slp.add_argument("--filename", default="", help="Optional target filename override")
+    p_slp.add_argument("--mime-type", default="", help="Optional MIME type override (auto-guessed if omitted)")
     p_slp.set_defaults(func=cmd_seamlift_push)
+
+    p_sll = s_sl.add_parser("ls", help="List files and project subfolders inside Seamlift_Sync")
+    p_sll.add_argument("--subfolder", default="", help="Optional project subfolder inside Seamlift_Sync")
+    p_sll.set_defaults(func=cmd_seamlift_ls)
+
+    p_slr = s_sl.add_parser("read", help="Read video metadata, timecoded comments, ranges, to-dos & drawings from a Seamlift share link")
+    p_slr.add_argument("share", help="Seamlift share URL (https://seamlift.com/share/<id>) or bare share ID")
+    p_slr.add_argument("--open-only", action="store_true", help="Only return unresolved / non-done comments and to-dos")
+    p_slr.add_argument("--no-points", action="store_true", help="Omit raw drawing polyline point arrays (keep drawing_summary)")
+    p_slr.add_argument("--download", action="store_true", help="Download the review video (requires allow_downloads=true on share link)")
+    p_slr.add_argument("--render-drawings", action="store_true", help="Extract frames & render vector drawings onto PNGs + contact sheet (requires ffmpeg + Pillow; downloads video unless --video passed)")
+    p_slr.add_argument("--video", default="", help="Optional local video path to use with --render-drawings without re-downloading")
+    p_slr.add_argument("--out", default="", help="Output directory for --download / --render-drawings (default: /tmp/creative_studio/seamlift/<id>)")
+    p_slr.add_argument("--markdown", action="store_true", help="Print a human-readable Markdown revision checklist instead of JSON")
+    p_slr.add_argument("--save-json", default="", help="Also save the full structured JSON payload to this file path")
+    p_slr.set_defaults(func=cmd_seamlift_read)
 
     # Google Flow Bridge
     p_flow = sub.add_parser("flow", help="Google Flow (flow.google.com) Chrome Bridge commands")
