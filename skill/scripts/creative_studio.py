@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.9.0)
-===================================================
+Antigravity Creative Studio Connector CLI (v1.10.0)
+====================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
 Unified studio connector for Antigravity:
@@ -25,8 +25,10 @@ Unified studio connector for Antigravity:
    - Read public share link metadata, timecoded comments, ranges, to-dos, drawings & optional video download
 7. YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE + Drive _auth/youtube_oauth.json)
    - Resumable upload (videos/Shorts), thumbnails, metadata/schedule updates, playlists, comments & analytics
-8. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp) + Guest Search
-9. Google Flow, Artlist, Motion Array & iStock (istockphoto.com) Browser Companion Bridge
+8. Slack Web API & Official Remote MCP (https://mcp.slack.com/mcp + Drive _auth/slack_auth.json)
+   - Official xoxp-/xoxb- tokens (multi-workspace, zero browser cookies): channels, history, threads, search, send, files download/upload
+9. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp) + Guest Search
+10. Google Flow, Artlist, Motion Array & iStock (istockphoto.com) Browser Companion Bridge
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -116,6 +118,11 @@ YOUTUBE_LOCAL_AUTH_PATH = Path.home() / ".config" / "antigravity-creative-studio
 YOUTUBE_LOCAL_PENDING_PATH = Path.home() / ".config" / "antigravity-creative-studio" / "youtube_pending_auth.json"
 YOUTUBE_DRIVE_AUTH_NAME = "youtube_oauth.json"
 YOUTUBE_DRIVE_PENDING_NAME = "youtube_pending_auth.json"
+
+SLACK_API_BASE = "https://slack.com/api"
+SLACK_MCP_ENDPOINT = "https://mcp.slack.com/mcp"
+SLACK_LOCAL_AUTH_PATH = Path.home() / ".config" / "antigravity-creative-studio" / "slack_auth.json"
+SLACK_DRIVE_AUTH_NAME = "slack_auth.json"
 
 # Local secure config directory
 CONFIG_DIR = Path.home() / ".config" / "antigravity-creative-studio"
@@ -1592,6 +1599,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     fk_status = _safe_provider_status(FRAMEKIT_PROVIDER, verify=args.verify)
     sume_status = _get_sume_status(verify=args.verify)
     yt_status = _safe_youtube_status(verify=args.verify)
+    slack_status = _safe_slack_status(verify=args.verify)
     bridge_hb = _get_bridge_heartbeat()
 
     out = {
@@ -1603,6 +1611,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "framekit_digisell_mcp": fk_status,
         "sume_cli": sume_status,
         "youtube_oauth": yt_status,
+        "slack": slack_status,
         "seamlift_drive_sync": {
             "status": "ready_zero_pc",
             "official_mcp_available": False,
@@ -3396,6 +3405,874 @@ def cmd_youtube_api(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Slack Web API & Official Remote MCP (Multi-Workspace + Drive Persistence)
+# ---------------------------------------------------------------------------
+
+SLACK_METHOD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{1,64}$")
+SLACK_CHANNEL_ID_RE = re.compile(r"^[CDG][A-Z0-9]{8,}$")
+SLACK_PERMALINK_RE = re.compile(
+    r"^https?://[A-Za-z0-9._-]+\.slack\.com/archives/([CDG][A-Z0-9]{8,})/p(\d{10})(\d{6})(?:[/?#].*)?$",
+    re.IGNORECASE,
+)
+SLACK_ALLOWED_DOWNLOAD_SUFFIXES = (".slack.com", ".slack-edge.com")
+
+SLACK_BOT_SCOPES = [
+    "channels:history",
+    "channels:read",
+    "chat:write",
+    "files:read",
+    "files:write",
+    "groups:history",
+    "groups:read",
+    "im:history",
+    "im:read",
+    "im:write",
+    "mpim:history",
+    "mpim:read",
+    "reactions:read",
+    "reactions:write",
+    "users:read",
+]
+SLACK_USER_SCOPES = [
+    "channels:history",
+    "channels:read",
+    "chat:write",
+    "files:read",
+    "files:write",
+    "groups:history",
+    "groups:read",
+    "im:history",
+    "im:read",
+    "im:write",
+    "mpim:history",
+    "mpim:read",
+    "reactions:read",
+    "reactions:write",
+    "search:read",
+    "users:read",
+    "users:read.email",
+]
+
+
+def _slack_build_manifest_yaml(mode: str = "both") -> str:
+    lines = [
+        "display_information:",
+        "  name: Antigravity Studio",
+        "  description: Connect Slack channels, threads, and files to Antigravity VMs",
+    ]
+    if mode in ("both", "bot"):
+        lines += [
+            "features:",
+            "  bot_user:",
+            "    display_name: Antigravity Studio",
+            "    always_online: false",
+        ]
+    lines += [
+        "oauth_config:",
+        "  scopes:",
+    ]
+    if mode in ("both", "bot"):
+        lines.append("    bot:")
+        for s in SLACK_BOT_SCOPES:
+            lines.append(f"      - {s}")
+    if mode in ("both", "user"):
+        lines.append("    user:")
+        for s in SLACK_USER_SCOPES:
+            lines.append(f"      - {s}")
+    lines += [
+        "settings:",
+        "  org_deploy_enabled: false",
+        "  socket_mode_enabled: false",
+        "  token_rotation_enabled: false",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _slack_mask_token(tok: Optional[str]) -> Optional[str]:
+    if not tok:
+        return None
+    s = str(tok)
+    if len(s) <= 12:
+        return "****"
+    return f"{s[:9]}****{s[-4:]}"
+
+
+def classify_slack_token(token: str) -> str:
+    """Validate and classify official Slack OAuth tokens. Rejects browser cookie tokens."""
+    t = (token or "").strip()
+    if t.startswith(("xoxc-", "xoxd-")):
+        raise RuntimeError(
+            "Browser session/cookie tokens (`xoxc-` / `xoxd-`) are not allowed. "
+            "Use an official Slack App User OAuth Token (`xoxp-...`) or Bot User OAuth Token (`xoxb-...`) from https://api.slack.com/apps."
+        )
+    if t.startswith(("xoxp-", "xoxe.xoxp-")):
+        return "user"
+    if t.startswith(("xoxb-", "xoxe.xoxb-")):
+        return "bot"
+    raise RuntimeError(
+        "Unrecognized Slack token prefix. Expected an official User token (`xoxp-` / `xoxe.xoxp-`) "
+        "or Bot token (`xoxb-` / `xoxe.xoxb-`) from https://api.slack.com/apps."
+    )
+
+
+def parse_slack_permalink(url: str) -> Optional[Tuple[str, str, Optional[str]]]:
+    """Return (channel_id, message_ts, thread_ts_query) for a Slack archive permalink."""
+    m = SLACK_PERMALINK_RE.match((url or "").strip())
+    if not m:
+        return None
+    ch_id = m.group(1).upper()
+    msg_ts = f"{m.group(2)}.{m.group(3)}"
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    thread_ts = (qs.get("thread_ts") or [None])[0]
+    return ch_id, msg_ts, thread_ts
+
+
+def _slack_is_allowed_download_url(url: str) -> bool:
+    p = urllib.parse.urlparse((url or "").strip())
+    host = (p.hostname or "").lower()
+    if p.scheme != "https" or not host:
+        return False
+    return host == "slack.com" or any(host.endswith(suf) for suf in SLACK_ALLOWED_DOWNLOAD_SUFFIXES)
+
+
+def _slack_load_store() -> Dict[str, Any]:
+    local_doc = read_json_if_exists(SLACK_LOCAL_AUTH_PATH)
+    drive_doc = drive_read_json(DRIVE_FOLDERS["auth"], SLACK_DRIVE_AUTH_NAME)
+    chosen: Optional[Dict[str, Any]] = None
+    if local_doc and drive_doc:
+        lt = parse_iso_utc(str(local_doc.get("updated_at") or ""))
+        dt = parse_iso_utc(str(drive_doc.get("updated_at") or ""))
+        chosen = drive_doc if (dt and (not lt or dt > lt)) else local_doc
+        if chosen is drive_doc:
+            write_secure_json(SLACK_LOCAL_AUTH_PATH, drive_doc)
+    elif drive_doc:
+        write_secure_json(SLACK_LOCAL_AUTH_PATH, drive_doc)
+        chosen = drive_doc
+    else:
+        chosen = local_doc
+    if not isinstance(chosen, dict) or not isinstance(chosen.get("workspaces"), dict):
+        return {"updated_at": None, "default": "default", "workspaces": {}}
+    return chosen
+
+
+def _slack_save_store(store: Dict[str, Any]) -> None:
+    store["updated_at"] = utc_now_iso()
+    write_secure_json(SLACK_LOCAL_AUTH_PATH, store)
+    if drive_available():
+        drive_upsert_json(DRIVE_FOLDERS["auth"], SLACK_DRIVE_AUTH_NAME, store)
+
+
+def _slack_resolve_workspace(store: Dict[str, Any], name: str) -> Tuple[str, Dict[str, Any]]:
+    workspaces = store.get("workspaces") or {}
+    if not workspaces:
+        raise RuntimeError(
+            "No Slack workspace connected yet. Run `slack manifest` for a ready-to-paste Slack App YAML, "
+            "then save your token via `slack set-token --stdin`."
+        )
+    key = (name or "").strip() or str(store.get("default") or "default")
+    if key in workspaces:
+        return key, workspaces[key]
+    if not name and len(workspaces) == 1:
+        only_key = next(iter(workspaces.keys()))
+        return only_key, workspaces[only_key]
+    raise RuntimeError(f"Slack workspace alias {key!r} not found. Connected: {', '.join(sorted(workspaces.keys()))}")
+
+
+def _slack_get_token_entry(workspace: str, prefer: str = "auto") -> Tuple[str, str, Dict[str, Any]]:
+    store = _slack_load_store()
+    ws_key, ws = _slack_resolve_workspace(store, workspace)
+    tokens = ws.get("tokens") if isinstance(ws.get("tokens"), dict) else {}
+    if prefer == "user":
+        entry = tokens.get("user")
+        if not entry:
+            raise RuntimeError(
+                f"Slack workspace {ws_key!r} does not have a User OAuth token (`xoxp-`). "
+                "Add one via `slack set-token --workspace " + ws_key + " --stdin`."
+            )
+        kind = "user"
+    elif prefer == "bot":
+        entry = tokens.get("bot")
+        if not entry:
+            raise RuntimeError(
+                f"Slack workspace {ws_key!r} does not have a Bot OAuth token (`xoxb-`). "
+                "Add one via `slack set-token --workspace " + ws_key + " --stdin`."
+            )
+        kind = "bot"
+    else:
+        if tokens.get("user"):
+            kind, entry = "user", tokens["user"]
+        elif tokens.get("bot"):
+            kind, entry = "bot", tokens["bot"]
+        else:
+            raise RuntimeError(f"Slack workspace {ws_key!r} has no saved tokens.")
+
+    tok = str(entry.get("access_token") or "").strip()
+    if not tok:
+        raise RuntimeError(f"Slack {kind} token for workspace {ws_key!r} is empty.")
+
+    # Optional token rotation support if refresh_token + client_id + client_secret were stored
+    exp = parse_iso_utc(str(entry.get("expires_at") or ""))
+    if exp and exp <= utc_now() + datetime.timedelta(seconds=120) and entry.get("refresh_token") and entry.get("client_id") and entry.get("client_secret"):
+        st, _, payload = http_json(
+            f"{SLACK_API_BASE}/oauth.v2.access",
+            method="POST",
+            form_body={
+                "client_id": entry["client_id"],
+                "client_secret": entry["client_secret"],
+                "grant_type": "refresh_token",
+                "refresh_token": entry["refresh_token"],
+            },
+            timeout=30.0,
+        )
+        if st == 200 and isinstance(payload, dict) and payload.get("ok") and payload.get("access_token"):
+            now = utc_now()
+            entry["access_token"] = payload["access_token"]
+            if payload.get("refresh_token"):
+                entry["refresh_token"] = payload["refresh_token"]
+            entry["expires_at"] = (now + datetime.timedelta(seconds=int(payload.get("expires_in") or 43200))).strftime("%Y-%m-%dT%H:%M:%SZ")
+            _slack_save_store(store)
+            tok = str(entry["access_token"])
+
+    return ws_key, tok, entry
+
+
+def _slack_api(
+    method_name: str,
+    *,
+    workspace: str = "",
+    prefer: str = "auto",
+    params: Optional[Dict[str, Any]] = None,
+    json_body: Optional[Dict[str, Any]] = None,
+    form_body: Optional[Dict[str, str]] = None,
+    token_override: Optional[str] = None,
+    http_method: str = "POST",
+    timeout: float = 45.0,
+) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    mname = (method_name or "").strip()
+    if not SLACK_METHOD_RE.match(mname):
+        raise RuntimeError(f"Invalid Slack Web API method name: {method_name!r}")
+    token = token_override if token_override is not None else _slack_get_token_entry(workspace, prefer=prefer)[1]
+    url = f"{SLACK_API_BASE}/{mname}"
+    if params:
+        pairs = [(k, str(v)) for k, v in params.items() if v is not None and str(v) != ""]
+        if pairs:
+            url = f"{url}?{urllib.parse.urlencode(pairs)}"
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    st, resp_headers, payload = http_json(
+        url,
+        method=http_method.upper(),
+        headers=headers,
+        json_body=json_body,
+        form_body=form_body,
+        timeout=timeout,
+    )
+    if st == 429:
+        retry_after = resp_headers.get("retry-after", "a few")
+        raise RuntimeError(f"Slack rate-limited `{mname}` (HTTP 429; retry after {retry_after}s).")
+    if st != 200 or not isinstance(payload, dict):
+        raise RuntimeError(f"Slack API `{mname}` returned HTTP {st}: {str(payload)[:250]}")
+    if not payload.get("ok"):
+        err = payload.get("error") or "unknown_error"
+        needed = payload.get("needed")
+        extra = f" (needed scope: {needed})" if needed else ""
+        raise RuntimeError(f"Slack API `{mname}` error: {err}{extra}")
+    return payload, resp_headers
+
+
+def _slack_resolve_channel_id(channel_ref: str, workspace: str = "", prefer: str = "auto") -> str:
+    raw = (channel_ref or "").strip()
+    pl = parse_slack_permalink(raw)
+    if pl:
+        return pl[0]
+    if SLACK_CHANNEL_ID_RE.match(raw):
+        return raw
+    target = raw.lstrip("#").lower()
+    if not target:
+        raise RuntimeError("Channel ID or name is required.")
+    cursor = ""
+    for _ in range(10):
+        resp, _ = _slack_api(
+            "conversations.list",
+            workspace=workspace,
+            prefer=prefer,
+            http_method="GET",
+            params={
+                "types": "public_channel,private_channel",
+                "exclude_archived": "true",
+                "limit": 200,
+                "cursor": cursor or None,
+            },
+        )
+        for ch in resp.get("channels") or []:
+            if str(ch.get("name") or "").lower() == target or str(ch.get("name_normalized") or "").lower() == target:
+                return str(ch["id"])
+        cursor = str((resp.get("response_metadata") or {}).get("next_cursor") or "").strip()
+        if not cursor:
+            break
+    raise RuntimeError(f"Slack channel not found: {channel_ref!r}. Pass the channel ID (e.g. C01234567) or check `slack channels`.")
+
+
+def _slack_user_map(workspace: str = "", prefer: str = "auto") -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
+    cursor = ""
+    try:
+        for _ in range(5):
+            resp, _ = _slack_api(
+                "users.list",
+                workspace=workspace,
+                prefer=prefer,
+                http_method="GET",
+                params={"limit": 200, "cursor": cursor or None},
+            )
+            for u in resp.get("members") or []:
+                uid = u.get("id")
+                prof = u.get("profile") or {}
+                label = prof.get("display_name") or prof.get("real_name") or u.get("name") or uid
+                if uid:
+                    mapping[str(uid)] = str(label)
+            cursor = str((resp.get("response_metadata") or {}).get("next_cursor") or "").strip()
+            if not cursor:
+                break
+    except Exception:
+        pass
+    return mapping
+
+
+def _safe_slack_status(verify: bool = False) -> Dict[str, Any]:
+    try:
+        store = _slack_load_store()
+    except Exception as exc:
+        return {"status": "error", "error": str(exc)[:200]}
+    workspaces = store.get("workspaces") or {}
+    if not workspaces:
+        return {
+            "status": "not_connected",
+            "mcp_endpoint": SLACK_MCP_ENDPOINT,
+            "auth_file": f"Antigravity_Creative_Bridge/_auth/{SLACK_DRIVE_AUTH_NAME}",
+            "note": "No Slack workspace connected yet. Run `slack manifest` for the YAML app manifest, install to Slack, then save `xoxp-`/`xoxb-` via `slack set-token --stdin`.",
+        }
+    ws_summary: Dict[str, Any] = {}
+    for ws_key, ws in workspaces.items():
+        toks = ws.get("tokens") if isinstance(ws.get("tokens"), dict) else {}
+        tok_out: Dict[str, Any] = {}
+        for kind, entry in toks.items():
+            item: Dict[str, Any] = {
+                "token": _slack_mask_token(entry.get("access_token")),
+                "team": entry.get("team"),
+                "team_id": entry.get("team_id"),
+                "user": entry.get("user"),
+                "user_id": entry.get("user_id"),
+                "bot_id": entry.get("bot_id"),
+                "scopes": entry.get("scopes") or [],
+                "saved_at": entry.get("saved_at"),
+                "has_refresh_token": bool(entry.get("refresh_token")),
+            }
+            if verify:
+                try:
+                    auth_resp, hdrs = _slack_api("auth.test", workspace=ws_key, prefer=kind, http_method="POST")
+                    item["verified"] = True
+                    item["team"] = auth_resp.get("team")
+                    item["user"] = auth_resp.get("user")
+                    sc = hdrs.get("x-oauth-scopes")
+                    if sc:
+                        item["scopes"] = [s.strip() for s in sc.split(",") if s.strip()]
+                except Exception as exc:
+                    item["verified"] = False
+                    item["error"] = str(exc)[:250]
+            tok_out[kind] = item
+        ws_summary[ws_key] = tok_out
+    return {
+        "status": "connected",
+        "default_workspace": store.get("default") or next(iter(workspaces.keys())),
+        "workspace_count": len(workspaces),
+        "workspaces": ws_summary,
+        "mcp_endpoint": SLACK_MCP_ENDPOINT,
+        "auth_file": f"Antigravity_Creative_Bridge/_auth/{SLACK_DRIVE_AUTH_NAME}",
+    }
+
+
+def _slack_format_ts(ts: Any) -> Optional[str]:
+    try:
+        sec = float(str(ts))
+        return datetime.datetime.fromtimestamp(sec, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def _slack_compact_message(m: Dict[str, Any], users: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    uid = m.get("user")
+    author = (users or {}).get(str(uid), uid) if uid else m.get("username") or m.get("bot_id") or "unknown"
+    files = [
+        {
+            "id": f.get("id"),
+            "name": f.get("name"),
+            "mimetype": f.get("mimetype"),
+            "size": f.get("size"),
+            "url_private_download": f.get("url_private_download"),
+        }
+        for f in (m.get("files") or [])
+        if isinstance(f, dict)
+    ]
+    out: Dict[str, Any] = {
+        "ts": m.get("ts"),
+        "time_utc": _slack_format_ts(m.get("ts")),
+        "user_id": uid,
+        "author": author,
+        "text": m.get("text") or "",
+    }
+    if m.get("thread_ts") and m.get("thread_ts") != m.get("ts"):
+        out["thread_ts"] = m.get("thread_ts")
+    if m.get("reply_count"):
+        out["reply_count"] = m.get("reply_count")
+    if m.get("reactions"):
+        out["reactions"] = [{"name": r.get("name"), "count": r.get("count")} for r in m["reactions"] if isinstance(r, dict)]
+    if files:
+        out["files"] = files
+    return out
+
+
+def cmd_slack_manifest(args: argparse.Namespace) -> int:
+    print(_slack_build_manifest_yaml(args.mode), end="")
+    return 0
+
+
+def cmd_slack_status(args: argparse.Namespace) -> int:
+    print(json.dumps(_safe_slack_status(verify=args.verify), indent=2))
+    return 0
+
+
+def cmd_slack_set_token(args: argparse.Namespace) -> int:
+    if args.file:
+        raw_tok = Path(args.file).read_text(encoding="utf-8-sig").strip()
+    elif args.stdin:
+        raw_tok = sys.stdin.read().strip()
+    elif args.token:
+        raw_tok = args.token.strip()
+    else:
+        raise RuntimeError("Provide token via --stdin (recommended), --file <path>, or --token <xoxp-/xoxb->.")
+    detected = classify_slack_token(raw_tok)
+    kind = detected if args.type == "auto" else args.type
+    if kind != detected:
+        raise RuntimeError(f"Token looks like a `{detected}` token, not `{kind}`.")
+
+    auth_resp, hdrs = _slack_api("auth.test", token_override=raw_tok, http_method="POST")
+    scopes = [s.strip() for s in (hdrs.get("x-oauth-scopes") or "").split(",") if s.strip()]
+    ws_key = sanitize_slug(args.workspace or "default", max_len=40).lower()
+
+    store = _slack_load_store()
+    ws = store["workspaces"].setdefault(ws_key, {"tokens": {}})
+    if not isinstance(ws.get("tokens"), dict):
+        ws["tokens"] = {}
+    entry: Dict[str, Any] = {
+        "type": kind,
+        "access_token": raw_tok,
+        "team": auth_resp.get("team"),
+        "team_id": auth_resp.get("team_id"),
+        "url": auth_resp.get("url"),
+        "user": auth_resp.get("user"),
+        "user_id": auth_resp.get("user_id"),
+        "bot_id": auth_resp.get("bot_id"),
+        "enterprise_id": auth_resp.get("enterprise_id"),
+        "scopes": scopes,
+        "saved_at": utc_now_iso(),
+    }
+    if args.refresh_token:
+        entry["refresh_token"] = args.refresh_token.strip()
+    if args.client_id:
+        entry["client_id"] = args.client_id.strip()
+    if args.client_secret:
+        entry["client_secret"] = args.client_secret.strip()
+    ws["tokens"][kind] = entry
+    if args.set_default or not store.get("default") or len(store["workspaces"]) == 1:
+        store["default"] = ws_key
+    _slack_save_store(store)
+
+    print(
+        json.dumps(
+            {
+                "status": "connected",
+                "workspace": ws_key,
+                "token_type": kind,
+                "token_masked": _slack_mask_token(raw_tok),
+                "team": entry["team"],
+                "team_id": entry["team_id"],
+                "workspace_url": entry["url"],
+                "user": entry["user"],
+                "user_id": entry["user_id"],
+                "bot_id": entry["bot_id"],
+                "scopes": scopes,
+                "persisted_to_drive": drive_available(),
+                "drive_auth_file": f"Antigravity_Creative_Bridge/_auth/{SLACK_DRIVE_AUTH_NAME}",
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_slack_remove(args: argparse.Namespace) -> int:
+    if args.all:
+        if SLACK_LOCAL_AUTH_PATH.exists():
+            SLACK_LOCAL_AUTH_PATH.unlink()
+        trashed = drive_trash_named(DRIVE_FOLDERS["auth"], SLACK_DRIVE_AUTH_NAME)
+        print(json.dumps({"status": "removed_all", "drive_auth_trashed": trashed}, indent=2))
+        return 0
+    store = _slack_load_store()
+    ws_key = sanitize_slug(args.workspace or store.get("default") or "default", max_len=40).lower()
+    if ws_key not in store["workspaces"]:
+        raise RuntimeError(f"Slack workspace {ws_key!r} not found.")
+    del store["workspaces"][ws_key]
+    if store.get("default") == ws_key:
+        store["default"] = next(iter(store["workspaces"].keys()), "default")
+    _slack_save_store(store)
+    print(json.dumps({"status": "removed", "workspace": ws_key, "remaining": sorted(store["workspaces"].keys())}, indent=2))
+    return 0
+
+
+def cmd_slack_channels(args: argparse.Namespace) -> int:
+    method = "users.conversations" if args.mine else "conversations.list"
+    resp, _ = _slack_api(
+        method,
+        workspace=args.workspace,
+        prefer=args.token_as,
+        http_method="GET",
+        params={
+            "types": args.types,
+            "exclude_archived": "false" if args.include_archived else "true",
+            "limit": max(1, min(1000, int(args.limit))),
+        },
+    )
+    flt = (args.filter or "").strip().lower()
+    channels = []
+    for ch in resp.get("channels") or []:
+        name = ch.get("name") or ch.get("user") or ch.get("id")
+        topic = (ch.get("topic") or {}).get("value") or ""
+        purpose = (ch.get("purpose") or {}).get("value") or ""
+        if flt and flt not in str(name).lower() and flt not in topic.lower() and flt not in purpose.lower():
+            continue
+        channels.append(
+            {
+                "id": ch.get("id"),
+                "name": name,
+                "is_private": bool(ch.get("is_private")),
+                "is_im": bool(ch.get("is_im")),
+                "is_mpim": bool(ch.get("is_mpim")),
+                "is_member": ch.get("is_member"),
+                "num_members": ch.get("num_members"),
+                "topic": topic or None,
+            }
+        )
+    print(json.dumps({"count": len(channels), "channels": channels}, indent=2))
+    return 0
+
+
+def cmd_slack_history(args: argparse.Namespace) -> int:
+    ch_id = _slack_resolve_channel_id(args.channel, workspace=args.workspace, prefer=args.token_as)
+    resp, _ = _slack_api(
+        "conversations.history",
+        workspace=args.workspace,
+        prefer=args.token_as,
+        http_method="GET",
+        params={
+            "channel": ch_id,
+            "limit": max(1, min(200, int(args.limit))),
+            "oldest": args.oldest or None,
+            "latest": args.latest or None,
+        },
+    )
+    users = _slack_user_map(args.workspace, args.token_as) if args.resolve_users else None
+    msgs = [_slack_compact_message(m, users) for m in (resp.get("messages") or []) if isinstance(m, dict)]
+    print(json.dumps({"channel_id": ch_id, "count": len(msgs), "has_more": bool(resp.get("has_more")), "messages": msgs}, indent=2))
+    return 0
+
+
+def cmd_slack_thread(args: argparse.Namespace) -> int:
+    pl = parse_slack_permalink(args.channel)
+    if pl:
+        ch_id = pl[0]
+        thread_ts = args.thread_ts or pl[2] or pl[1]
+    else:
+        if not args.thread_ts:
+            raise RuntimeError("Provide `thread_ts` (or pass a full Slack message permalink URL).")
+        ch_id = _slack_resolve_channel_id(args.channel, workspace=args.workspace, prefer=args.token_as)
+        thread_ts = args.thread_ts.strip()
+    resp, _ = _slack_api(
+        "conversations.replies",
+        workspace=args.workspace,
+        prefer=args.token_as,
+        http_method="GET",
+        params={"channel": ch_id, "ts": thread_ts, "limit": max(1, min(200, int(args.limit)))},
+    )
+    users = _slack_user_map(args.workspace, args.token_as) if args.resolve_users else None
+    msgs = [_slack_compact_message(m, users) for m in (resp.get("messages") or []) if isinstance(m, dict)]
+    print(json.dumps({"channel_id": ch_id, "thread_ts": thread_ts, "count": len(msgs), "messages": msgs}, indent=2))
+    return 0
+
+
+def cmd_slack_search(args: argparse.Namespace) -> int:
+    method = "search.files" if args.kind == "files" else "search.messages"
+    resp, _ = _slack_api(
+        method,
+        workspace=args.workspace,
+        prefer="user",
+        http_method="GET",
+        params={"query": args.query, "count": max(1, min(100, int(args.count))), "sort": args.sort},
+    )
+    if args.kind == "files":
+        block = resp.get("files") or {}
+        matches = [
+            {
+                "id": f.get("id"),
+                "name": f.get("name"),
+                "title": f.get("title"),
+                "mimetype": f.get("mimetype"),
+                "size": f.get("size"),
+                "user": f.get("user"),
+                "created_utc": _slack_format_ts(f.get("created")),
+                "url_private_download": f.get("url_private_download"),
+                "permalink": f.get("permalink"),
+            }
+            for f in (block.get("matches") or [])
+        ]
+    else:
+        block = resp.get("messages") or {}
+        matches = [
+            {
+                "channel_id": (m.get("channel") or {}).get("id"),
+                "channel_name": (m.get("channel") or {}).get("name"),
+                "ts": m.get("ts"),
+                "time_utc": _slack_format_ts(m.get("ts")),
+                "username": m.get("username") or m.get("user"),
+                "text": m.get("text") or "",
+                "permalink": m.get("permalink"),
+            }
+            for m in (block.get("matches") or [])
+        ]
+    print(json.dumps({"query": args.query, "kind": args.kind, "total": block.get("total", len(matches)), "count": len(matches), "matches": matches}, indent=2))
+    return 0
+
+
+def cmd_slack_send(args: argparse.Namespace) -> int:
+    ch_id = _slack_resolve_channel_id(args.channel, workspace=args.workspace, prefer=args.token_as)
+    body: Dict[str, Any] = {"channel": ch_id, "text": args.text}
+    if args.thread_ts:
+        body["thread_ts"] = args.thread_ts.strip()
+    if args.reply_broadcast:
+        body["reply_broadcast"] = True
+    resp, _ = _slack_api("chat.postMessage", workspace=args.workspace, prefer=args.token_as, json_body=body)
+    print(json.dumps({"status": "sent", "channel_id": resp.get("channel") or ch_id, "ts": resp.get("ts")}, indent=2))
+    return 0
+
+
+def cmd_slack_react(args: argparse.Namespace) -> int:
+    ch_id = _slack_resolve_channel_id(args.channel, workspace=args.workspace, prefer=args.token_as)
+    emoji = args.emoji.strip().strip(":")
+    _slack_api(
+        "reactions.add",
+        workspace=args.workspace,
+        prefer=args.token_as,
+        json_body={"channel": ch_id, "timestamp": args.timestamp.strip(), "name": emoji},
+    )
+    print(json.dumps({"status": "reacted", "channel_id": ch_id, "timestamp": args.timestamp.strip(), "emoji": emoji}, indent=2))
+    return 0
+
+
+def cmd_slack_users(args: argparse.Namespace) -> int:
+    resp, _ = _slack_api(
+        "users.list",
+        workspace=args.workspace,
+        prefer=args.token_as,
+        http_method="GET",
+        params={"limit": max(1, min(1000, int(args.limit)))},
+    )
+    flt = (args.filter or "").strip().lower()
+    users = []
+    for u in resp.get("members") or []:
+        if u.get("deleted") and not args.include_deleted:
+            continue
+        prof = u.get("profile") or {}
+        rec = {
+            "id": u.get("id"),
+            "name": u.get("name"),
+            "real_name": prof.get("real_name") or u.get("real_name"),
+            "display_name": prof.get("display_name") or None,
+            "email": prof.get("email") or None,
+            "title": prof.get("title") or None,
+            "is_bot": bool(u.get("is_bot")),
+        }
+        if flt and not any(flt in str(v or "").lower() for v in rec.values()):
+            continue
+        users.append(rec)
+    print(json.dumps({"count": len(users), "users": users}, indent=2))
+    return 0
+
+
+def cmd_slack_files(args: argparse.Namespace) -> int:
+    ch_id = _slack_resolve_channel_id(args.channel, workspace=args.workspace, prefer=args.token_as) if args.channel else None
+    resp, _ = _slack_api(
+        "files.list",
+        workspace=args.workspace,
+        prefer=args.token_as,
+        http_method="GET",
+        params={"channel": ch_id, "count": max(1, min(100, int(args.count))), "types": args.types or None},
+    )
+    files = [
+        {
+            "id": f.get("id"),
+            "name": f.get("name"),
+            "title": f.get("title"),
+            "mimetype": f.get("mimetype"),
+            "filetype": f.get("filetype"),
+            "size": f.get("size"),
+            "created_utc": _slack_format_ts(f.get("created")),
+            "user": f.get("user"),
+            "channels": f.get("channels") or [],
+            "url_private_download": f.get("url_private_download"),
+        }
+        for f in (resp.get("files") or [])
+    ]
+    print(json.dumps({"count": len(files), "files": files}, indent=2))
+    return 0
+
+
+def cmd_slack_download(args: argparse.Namespace) -> int:
+    ref = (args.file_ref or "").strip()
+    _, token, _ = _slack_get_token_entry(args.workspace, prefer=args.token_as)
+    filename = ""
+    if ref.startswith("https://"):
+        dl_url = ref
+        filename = Path(urllib.parse.urlparse(ref).path).name
+    else:
+        info, _ = _slack_api("files.info", workspace=args.workspace, prefer=args.token_as, http_method="GET", params={"file": ref})
+        fobj = info.get("file") or {}
+        dl_url = str(fobj.get("url_private_download") or fobj.get("url_private") or "")
+        filename = str(fobj.get("name") or f"slack_{ref}")
+    if not _slack_is_allowed_download_url(dl_url):
+        raise RuntimeError(f"Refusing to send Slack credentials to non-Slack download host: {dl_url!r}")
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = Path(args.filename or filename or "slack_file").name
+    dest = out_dir / safe_name
+    tmp = dest.with_suffix(dest.suffix + ".part")
+
+    # Follow redirects manually so Authorization header is ONLY attached to *.slack.com / *.slack-edge.com
+    opener = urllib.request.build_opener(_NoRedirectHandler)
+    cur_url = dl_url
+    h = hashlib.sha256()
+    written = 0
+    try:
+        for _ in range(5):
+            hdrs = {"User-Agent": f"Antigravity-Creative-Studio/{VERSION}"}
+            if _slack_is_allowed_download_url(cur_url):
+                hdrs["Authorization"] = f"Bearer {token}"
+            req = urllib.request.Request(cur_url, headers=hdrs, method="GET")
+            try:
+                with opener.open(req, timeout=300.0) as resp, open(tmp, "wb") as fh:
+                    while True:
+                        chunk = resp.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        h.update(chunk)
+                        written += len(chunk)
+                tmp.replace(dest)
+                break
+            except urllib.error.HTTPError as e:
+                loc = e.headers.get("Location") if e.headers else None
+                if e.code in (301, 302, 303, 307, 308) and loc and loc.startswith("https://"):
+                    cur_url = loc
+                    continue
+                raise RuntimeError(f"Slack file download failed (HTTP {e.code})")
+        else:
+            raise RuntimeError("Too many redirects while downloading Slack file.")
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        raise
+
+    print(json.dumps({"status": "downloaded", "path": str(dest), "filename": safe_name, "size_bytes": written, "sha256": h.hexdigest().lower()}, indent=2))
+    return 0
+
+
+def cmd_slack_upload(args: argparse.Namespace) -> int:
+    src = Path(args.file)
+    if not src.is_file():
+        raise RuntimeError(f"File not found: {src}")
+    size = src.stat().st_size
+    if size <= 0:
+        raise RuntimeError(f"File is empty: {src}")
+    fname = Path(args.filename or src.name).name
+    ch_id = _slack_resolve_channel_id(args.channel, workspace=args.workspace, prefer=args.token_as) if args.channel else None
+
+    # Step 1: getUploadURLExternal (replaces retired files.upload)
+    ext, _ = _slack_api(
+        "files.getUploadURLExternal",
+        workspace=args.workspace,
+        prefer=args.token_as,
+        form_body={"filename": fname, "length": str(size)},
+    )
+    upload_url = str(ext.get("upload_url") or "")
+    file_id = str(ext.get("file_id") or "")
+    if not upload_url.startswith("https://") or not file_id:
+        raise RuntimeError("Slack did not return a valid upload_url / file_id.")
+
+    # Step 2: stream bytes to presigned upload URL (no Bearer token sent)
+    ctype = mimetypes.guess_type(fname)[0] or "application/octet-stream"
+    with open(src, "rb") as fh:
+        req = urllib.request.Request(
+            upload_url,
+            data=fh,
+            headers={
+                "Content-Type": ctype,
+                "Content-Length": str(size),
+                "User-Agent": f"Antigravity-Creative-Studio/{VERSION}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=300.0) as resp:
+            if not (200 <= resp.status < 300):
+                raise RuntimeError(f"Slack external file byte upload failed (HTTP {resp.status})")
+
+    # Step 3: completeUploadExternal
+    complete_body: Dict[str, Any] = {"files": [{"id": file_id, "title": args.title or fname}]}
+    if ch_id:
+        complete_body["channel_id"] = ch_id
+    if args.thread_ts:
+        complete_body["thread_ts"] = args.thread_ts.strip()
+    if args.comment:
+        complete_body["initial_comment"] = args.comment
+    done, _ = _slack_api("files.completeUploadExternal", workspace=args.workspace, prefer=args.token_as, json_body=complete_body)
+    print(json.dumps({"status": "uploaded", "file_id": file_id, "filename": fname, "size_bytes": size, "channel_id": ch_id, "files": done.get("files")}, indent=2))
+    return 0
+
+
+def _slack_mcp_client(workspace: str) -> StreamableMCPClient:
+    _, token, _ = _slack_get_token_entry(workspace, prefer="user")
+    client = StreamableMCPClient(SLACK_MCP_ENDPOINT, None)
+    client.session = {"access_token": token}
+    return client
+
+
+def cmd_slack_mcp_tools(args: argparse.Namespace) -> int:
+    return _handle_provider_tools(_slack_mcp_client(args.workspace), args.filter, args.schema)
+
+
+def cmd_slack_mcp_call(args: argparse.Namespace) -> int:
+    return _handle_provider_call(_slack_mcp_client(args.workspace), args.tool_name, args.args, args.args_file, args.timeout)
+
+
+def cmd_slack_api(args: argparse.Namespace) -> int:
+    body = json.loads(args.body) if args.body else None
+    if args.get:
+        resp, _ = _slack_api(args.method_name, workspace=args.workspace, prefer=args.token_as, http_method="GET", params=body if isinstance(body, dict) else None)
+    else:
+        resp, _ = _slack_api(args.method_name, workspace=args.workspace, prefer=args.token_as, http_method="POST", json_body=body if isinstance(body, dict) else None)
+    print(json.dumps(resp, indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Google Flow + Chrome Browser Bridge Commands
 # ---------------------------------------------------------------------------
 
@@ -3984,6 +4861,141 @@ def build_parser() -> argparse.ArgumentParser:
     p_ytapi.add_argument("--body", default="", help="Optional JSON request body string")
     p_ytapi.add_argument("--analytics", action="store_true", help="Target youtubeanalytics.googleapis.com/v2 instead of youtube/v3")
     p_ytapi.set_defaults(func=cmd_youtube_api)
+
+    # Slack Web API & Official Remote MCP (Multi-Workspace + Drive Persistence)
+    def _add_slack_common(sp: argparse.ArgumentParser, with_as: bool = True) -> None:
+        sp.add_argument("--workspace", "-w", default="", help="Workspace alias (defaults to primary saved workspace)")
+        if with_as:
+            sp.add_argument("--as", dest="token_as", choices=["auto", "user", "bot"], default="auto", help="Token slot preference (default: auto, prefers user over bot)")
+
+    p_slk = sub.add_parser("slack", help="Slack Web API & official remote MCP (https://mcp.slack.com/mcp, multi-workspace, Drive _auth)")
+    s_slk = p_slk.add_subparsers(dest="slack_cmd", required=True)
+
+    p_slkm = s_slk.add_parser("manifest", help="Print a ready-to-paste Slack App YAML manifest for https://api.slack.com/apps")
+    p_slkm.add_argument("--mode", choices=["both", "bot", "user"], default="both")
+    p_slkm.set_defaults(func=cmd_slack_manifest)
+
+    p_slks = s_slk.add_parser("status", help="Show connected Slack workspace(s) and verify live token(s) with --verify")
+    p_slks.add_argument("--verify", action="store_true")
+    p_slks.set_defaults(func=cmd_slack_status)
+
+    p_slkt = s_slk.add_parser("set-token", help="Verify via auth.test and persist an official xoxp-/xoxb- token (local + Drive _auth)")
+    p_slkt.add_argument("--workspace", "-w", default="default", help="Workspace alias (e.g. default, astrum, spotter)")
+    p_slkt.add_argument("--type", choices=["auto", "user", "bot"], default="auto")
+    p_slkt.add_argument("--stdin", action="store_true", help="Read Slack token from stdin (recommended)")
+    p_slkt.add_argument("--file", default="", help="Read Slack token from a text file")
+    p_slkt.add_argument("--token", default="", help="Slack token string (prefer --stdin)")
+    p_slkt.add_argument("--refresh-token", default="", help="Optional xoxe-1-... refresh token for rotating apps")
+    p_slkt.add_argument("--client-id", default="", help="Optional Slack app Client ID (only for rotating tokens)")
+    p_slkt.add_argument("--client-secret", default="", help="Optional Slack app Client Secret (only for rotating tokens)")
+    p_slkt.add_argument("--set-default", action="store_true", help="Make this workspace alias the default")
+    p_slkt.set_defaults(func=cmd_slack_set_token)
+
+    p_slkr = s_slk.add_parser("remove", help="Remove a saved Slack workspace alias (or --all)")
+    p_slkr.add_argument("--workspace", "-w", default="")
+    p_slkr.add_argument("--all", action="store_true")
+    p_slkr.set_defaults(func=cmd_slack_remove)
+
+    p_slkc = s_slk.add_parser("channels", help="List public/private channels and DMs")
+    _add_slack_common(p_slkc)
+    p_slkc.add_argument("--types", default="public_channel,private_channel", help="Comma-separated: public_channel,private_channel,im,mpim")
+    p_slkc.add_argument("--mine", action="store_true", help="Only list conversations the user/bot is a member of")
+    p_slkc.add_argument("--limit", type=int, default=100)
+    p_slkc.add_argument("--filter", default="", help="Substring filter on channel name/topic/purpose")
+    p_slkc.add_argument("--include-archived", action="store_true")
+    p_slkc.set_defaults(func=cmd_slack_channels)
+
+    p_slkh = s_slk.add_parser("history", help="Read recent messages from a channel ID, #name, DM ID, or permalink")
+    _add_slack_common(p_slkh)
+    p_slkh.add_argument("channel", help="Channel ID (C.../G.../D...), #channel-name, or Slack permalink")
+    p_slkh.add_argument("--limit", type=int, default=25)
+    p_slkh.add_argument("--oldest", default="", help="Start Unix timestamp")
+    p_slkh.add_argument("--latest", default="", help="End Unix timestamp")
+    p_slkh.add_argument("--resolve-users", action="store_true", help="Map Slack user IDs to display names")
+    p_slkh.set_defaults(func=cmd_slack_history)
+
+    p_slkth = s_slk.add_parser("thread", help="Read a full message thread by (channel, thread_ts) or a single Slack permalink URL")
+    _add_slack_common(p_slkth)
+    p_slkth.add_argument("channel", help="Channel ID/#name OR full Slack message permalink URL")
+    p_slkth.add_argument("thread_ts", nargs="?", default="", help="Parent message timestamp (optional if permalink passed)")
+    p_slkth.add_argument("--limit", type=int, default=100)
+    p_slkth.add_argument("--resolve-users", action="store_true")
+    p_slkth.set_defaults(func=cmd_slack_thread)
+
+    p_slkq = s_slk.add_parser("search", help="Search workspace messages or files (requires xoxp- user token with search:read)")
+    _add_slack_common(p_slkq, with_as=False)
+    p_slkq.add_argument("query", help="Slack search query (supports in:#channel, from:@user, has:link, etc.)")
+    p_slkq.add_argument("--kind", choices=["messages", "files"], default="messages")
+    p_slkq.add_argument("--count", type=int, default=20)
+    p_slkq.add_argument("--sort", choices=["timestamp", "score"], default="timestamp")
+    p_slkq.set_defaults(func=cmd_slack_search)
+
+    p_slksend = s_slk.add_parser("send", help="Post a message or thread reply to a channel or DM")
+    _add_slack_common(p_slksend)
+    p_slksend.add_argument("channel", help="Channel ID (C.../G.../D...) or #channel-name")
+    p_slksend.add_argument("text", help="Message text (Slack mrkdwn supported)")
+    p_slksend.add_argument("--thread-ts", default="", help="Optional parent timestamp to reply inside a thread")
+    p_slksend.add_argument("--reply-broadcast", action="store_true", help="Also send thread reply to the channel")
+    p_slksend.set_defaults(func=cmd_slack_send)
+
+    p_slkrx = s_slk.add_parser("react", help="Add an emoji reaction to a message")
+    _add_slack_common(p_slkrx)
+    p_slkrx.add_argument("channel", help="Channel ID or #channel-name")
+    p_slkrx.add_argument("timestamp", help="Message ts")
+    p_slkrx.add_argument("emoji", help="Emoji name (e.g. white_check_mark or :fire:)")
+    p_slkrx.set_defaults(func=cmd_slack_react)
+
+    p_slku = s_slk.add_parser("users", help="List workspace members")
+    _add_slack_common(p_slku)
+    p_slku.add_argument("--limit", type=int, default=200)
+    p_slku.add_argument("--filter", default="")
+    p_slku.add_argument("--include-deleted", action="store_true")
+    p_slku.set_defaults(func=cmd_slack_users)
+
+    p_slkf = s_slk.add_parser("files", help="List recent files uploaded/shared in Slack")
+    _add_slack_common(p_slkf)
+    p_slkf.add_argument("--channel", default="", help="Optional channel ID or #channel-name")
+    p_slkf.add_argument("--count", type=int, default=20)
+    p_slkf.add_argument("--types", default="", help="Optional Slack file types (e.g. videos,images,pdfs,gdocs)")
+    p_slkf.set_defaults(func=cmd_slack_files)
+
+    p_slkdl = s_slk.add_parser("download", help="Download a Slack file (ID or https://files.slack.com/... URL) straight into this VM")
+    _add_slack_common(p_slkdl)
+    p_slkdl.add_argument("file_ref", help="Slack file ID (F...) or url_private_download")
+    p_slkdl.add_argument("--out", default="/tmp/creative_studio/slack", help="Output directory")
+    p_slkdl.add_argument("--filename", default="", help="Optional filename override")
+    p_slkdl.set_defaults(func=cmd_slack_download)
+
+    p_slkup = s_slk.add_parser("upload", help="Upload a file (MP4, PNG, PDF, etc.) to Slack via v2 external upload API")
+    _add_slack_common(p_slkup)
+    p_slkup.add_argument("file", help="Local file path to upload")
+    p_slkup.add_argument("--channel", default="", help="Target channel ID or #channel-name to share into")
+    p_slkup.add_argument("--title", default="", help="Display title in Slack")
+    p_slkup.add_argument("--comment", default="", help="Optional initial message posted with the file")
+    p_slkup.add_argument("--thread-ts", default="", help="Optional parent thread timestamp")
+    p_slkup.add_argument("--filename", default="", help="Optional filename override")
+    p_slkup.set_defaults(func=cmd_slack_upload)
+
+    p_slkmt = s_slk.add_parser("mcp-tools", help="List tools on Slack official remote MCP (https://mcp.slack.com/mcp; requires user token with MCP enabled)")
+    _add_slack_common(p_slkmt, with_as=False)
+    p_slkmt.add_argument("--filter", default="")
+    p_slkmt.add_argument("--schema", default="")
+    p_slkmt.set_defaults(func=cmd_slack_mcp_tools)
+
+    p_slkmc = s_slk.add_parser("mcp-call", help="Invoke a tool on Slack official remote MCP (https://mcp.slack.com/mcp)")
+    _add_slack_common(p_slkmc, with_as=False)
+    p_slkmc.add_argument("tool_name")
+    p_slkmc.add_argument("--args", default="")
+    p_slkmc.add_argument("--args-file", default="")
+    p_slkmc.add_argument("--timeout", type=float, default=60.0)
+    p_slkmc.set_defaults(func=cmd_slack_mcp_call)
+
+    p_slka = s_slk.add_parser("api", help="Call any official Slack Web API method (e.g. pins.list, bookmarks.list)")
+    _add_slack_common(p_slka)
+    p_slka.add_argument("method_name", help="Slack API method (e.g. auth.test, pins.list)")
+    p_slka.add_argument("--body", default="", help="Optional JSON object of arguments")
+    p_slka.add_argument("--get", action="store_true", help="Send arguments as URL query parameters via GET")
+    p_slka.set_defaults(func=cmd_slack_api)
 
     # Google Flow Bridge
     p_flow = sub.add_parser("flow", help="Google Flow (flow.google.com) Chrome Bridge commands")
