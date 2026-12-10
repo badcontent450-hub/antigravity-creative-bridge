@@ -3689,27 +3689,28 @@ def _slack_resolve_channel_id(channel_ref: str, workspace: str = "", prefer: str
     target = raw.lstrip("#").lower()
     if not target:
         raise RuntimeError("Channel ID or name is required.")
-    cursor = ""
-    for _ in range(10):
-        resp, _ = _slack_api(
-            "conversations.list",
-            workspace=workspace,
-            prefer=prefer,
-            http_method="GET",
-            params={
-                "types": "public_channel,private_channel",
-                "exclude_archived": "true",
-                "limit": 200,
-                "cursor": cursor or None,
-            },
-        )
-        for ch in resp.get("channels") or []:
-            if str(ch.get("name") or "").lower() == target or str(ch.get("name_normalized") or "").lower() == target:
-                return str(ch["id"])
-        cursor = str((resp.get("response_metadata") or {}).get("next_cursor") or "").strip()
-        if not cursor:
-            break
-    raise RuntimeError(f"Slack channel not found: {channel_ref!r}. Pass the channel ID (e.g. C01234567) or check `slack channels`.")
+    for api_method in ("users.conversations", "conversations.list"):
+        cursor = ""
+        for _ in range(10):
+            resp, _ = _slack_api(
+                api_method,
+                workspace=workspace,
+                prefer=prefer,
+                http_method="GET",
+                params={
+                    "types": "public_channel,private_channel",
+                    "exclude_archived": "true",
+                    "limit": 200,
+                    "cursor": cursor or None,
+                },
+            )
+            for ch in resp.get("channels") or []:
+                if str(ch.get("name") or "").lower() == target or str(ch.get("name_normalized") or "").lower() == target:
+                    return str(ch["id"])
+            cursor = str((resp.get("response_metadata") or {}).get("next_cursor") or "").strip()
+            if not cursor:
+                break
+    raise RuntimeError(f"Slack channel not found: {channel_ref!r}. Pass the channel ID (e.g. C01234567) or check `slack channels --mine`.")
 
 
 def _slack_user_map(workspace: str = "", prefer: str = "auto") -> Dict[str, str]:
