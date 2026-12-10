@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.8.0)
+Antigravity Creative Studio Connector CLI (v1.9.0)
 ===================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
@@ -23,8 +23,10 @@ Unified studio connector for Antigravity:
 6. Seamlift (https://seamlift.com/) Zero-PC Drive Sync & Public Share Reader
    - Push/list cuts straight in Antigravity_Creative_Bridge/Seamlift_Sync (streaming upload, 0 MB on PC)
    - Read public share link metadata, timecoded comments, ranges, to-dos, drawings & optional video download
-7. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp) + Guest Search
-8. Google Flow, Artlist, Motion Array & iStock (istockphoto.com) Browser Companion Bridge
+7. YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE + Drive _auth/youtube_oauth.json)
+   - Resumable upload (videos/Shorts), thumbnails, metadata/schedule updates, playlists, comments & analytics
+8. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp) + Guest Search
+9. Google Flow, Artlist, Motion Array & iStock (istockphoto.com) Browser Companion Bridge
 """
 
 from __future__ import annotations
@@ -55,7 +57,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -94,6 +96,26 @@ SUME_LOCAL_AUTH_PATH = Path.home() / ".config" / "antigravity-creative-studio" /
 SUME_DRIVE_AUTH_NAME = "sume_auth.json"
 
 SEAMLIFT_API_BASE_URL = "https://api.seamlift.com"
+
+YOUTUBE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
+YOUTUBE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+YOUTUBE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
+YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
+YOUTUBE_UPLOAD_BASE = "https://www.googleapis.com/upload/youtube/v3"
+YOUTUBE_ANALYTICS_BASE = "https://youtubeanalytics.googleapis.com/v2"
+YOUTUBE_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18772/callback"
+YOUTUBE_DEFAULT_SCOPES = " ".join(
+    [
+        "https://www.googleapis.com/auth/youtube",
+        "https://www.googleapis.com/auth/youtube.upload",
+        "https://www.googleapis.com/auth/youtube.force-ssl",
+        "https://www.googleapis.com/auth/yt-analytics.readonly",
+    ]
+)
+YOUTUBE_LOCAL_AUTH_PATH = Path.home() / ".config" / "antigravity-creative-studio" / "youtube_oauth.json"
+YOUTUBE_LOCAL_PENDING_PATH = Path.home() / ".config" / "antigravity-creative-studio" / "youtube_pending_auth.json"
+YOUTUBE_DRIVE_AUTH_NAME = "youtube_oauth.json"
+YOUTUBE_DRIVE_PENDING_NAME = "youtube_pending_auth.json"
 
 # Local secure config directory
 CONFIG_DIR = Path.home() / ".config" / "antigravity-creative-studio"
@@ -1569,6 +1591,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     fio_status = _safe_provider_status(FRAMEIO_PROVIDER, verify=args.verify)
     fk_status = _safe_provider_status(FRAMEKIT_PROVIDER, verify=args.verify)
     sume_status = _get_sume_status(verify=args.verify)
+    yt_status = _safe_youtube_status(verify=args.verify)
     bridge_hb = _get_bridge_heartbeat()
 
     out = {
@@ -1579,6 +1602,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "frameio_mcp": fio_status,
         "framekit_digisell_mcp": fk_status,
         "sume_cli": sume_status,
+        "youtube_oauth": yt_status,
         "seamlift_drive_sync": {
             "status": "ready_zero_pc",
             "official_mcp_available": False,
@@ -2294,6 +2318,1084 @@ def cmd_seamlift_read(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE + Drive Persistence)
+# ---------------------------------------------------------------------------
+
+YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+YOUTUBE_URL_VIDEO_RE = re.compile(
+    r"^https?://(?:(?:www|m|music)\.)?(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/|studio\.youtube\.com/video/)([A-Za-z0-9_-]{11})(?:[/?#&].*)?$",
+    re.IGNORECASE,
+)
+
+
+def _yt_mask(val: Optional[str]) -> Optional[str]:
+    if not val:
+        return None
+    s = str(val)
+    if len(s) <= 10:
+        return "****"
+    return f"{s[:6]}****{s[-4:]}"
+
+
+def parse_youtube_video_id(url_or_id: str) -> str:
+    raw = (url_or_id or "").strip()
+    if YOUTUBE_VIDEO_ID_RE.match(raw):
+        return raw
+    m = YOUTUBE_URL_VIDEO_RE.match(raw)
+    if m:
+        return m.group(1)
+    raise RuntimeError(
+        f"Invalid YouTube video URL or 11-character ID: {url_or_id!r}. "
+        "Expected watch?v=..., youtu.be/..., shorts/..., studio.youtube.com/video/..., or a bare ID."
+    )
+
+
+def _yt_load_auth(force_drive: bool = False) -> Optional[Dict[str, Any]]:
+    local_doc = None if force_drive else read_json_if_exists(YOUTUBE_LOCAL_AUTH_PATH)
+    drive_doc = drive_read_json(DRIVE_FOLDERS["auth"], YOUTUBE_DRIVE_AUTH_NAME)
+    if local_doc and drive_doc:
+        lt = parse_iso_utc(str(local_doc.get("obtained_at") or ""))
+        dt = parse_iso_utc(str(drive_doc.get("obtained_at") or ""))
+        chosen = drive_doc if (dt and (not lt or dt > lt)) else local_doc
+        if chosen is drive_doc:
+            write_secure_json(YOUTUBE_LOCAL_AUTH_PATH, drive_doc)
+        return chosen
+    if drive_doc:
+        write_secure_json(YOUTUBE_LOCAL_AUTH_PATH, drive_doc)
+        return drive_doc
+    return local_doc
+
+
+def _yt_save_auth(doc: Dict[str, Any]) -> None:
+    write_secure_json(YOUTUBE_LOCAL_AUTH_PATH, doc)
+    if drive_available():
+        drive_upsert_json(DRIVE_FOLDERS["auth"], YOUTUBE_DRIVE_AUTH_NAME, doc)
+
+
+def _yt_load_pending() -> Optional[Dict[str, Any]]:
+    local_doc = read_json_if_exists(YOUTUBE_LOCAL_PENDING_PATH)
+    if local_doc:
+        return local_doc
+    drive_doc = drive_read_json(DRIVE_FOLDERS["auth"], YOUTUBE_DRIVE_PENDING_NAME)
+    if drive_doc:
+        write_secure_json(YOUTUBE_LOCAL_PENDING_PATH, drive_doc)
+    return drive_doc
+
+
+def _yt_save_pending(doc: Dict[str, Any]) -> None:
+    write_secure_json(YOUTUBE_LOCAL_PENDING_PATH, doc)
+    if drive_available():
+        drive_upsert_json(DRIVE_FOLDERS["auth"], YOUTUBE_DRIVE_PENDING_NAME, doc)
+
+
+def _yt_clear_pending() -> None:
+    if YOUTUBE_LOCAL_PENDING_PATH.exists():
+        YOUTUBE_LOCAL_PENDING_PATH.unlink()
+    drive_trash_named(DRIVE_FOLDERS["auth"], YOUTUBE_DRIVE_PENDING_NAME)
+
+
+def _yt_extract_client_config(raw: Dict[str, Any]) -> Dict[str, Any]:
+    client_type = "installed"
+    body = raw
+    if isinstance(raw.get("installed"), dict):
+        client_type = "installed"
+        body = raw["installed"]
+    elif isinstance(raw.get("web"), dict):
+        client_type = "web"
+        body = raw["web"]
+    elif isinstance(raw.get("client_type"), str):
+        client_type = raw["client_type"]
+    cid = str(body.get("client_id") or "").strip()
+    csec = str(body.get("client_secret") or "").strip()
+    ruris = body.get("redirect_uris") if isinstance(body.get("redirect_uris"), list) else []
+    if not cid or not csec:
+        raise RuntimeError(
+            "Google OAuth client config must include both `client_id` and `client_secret` "
+            "(download the JSON from Google Cloud Console -> APIs & Services -> Credentials)."
+        )
+    return {
+        "client_type": client_type,
+        "client_id": cid,
+        "client_secret": csec,
+        "redirect_uris": [str(u).strip() for u in ruris if str(u).strip()],
+    }
+
+
+def _yt_pick_redirect_uri(cfg: Dict[str, Any], override: str) -> str:
+    if override and override.strip():
+        return override.strip()
+    if cfg.get("client_type") == "web":
+        for uri in cfg.get("redirect_uris") or []:
+            if uri.startswith(("http://127.0.0.1", "http://localhost")):
+                return uri
+        if cfg.get("redirect_uris"):
+            return cfg["redirect_uris"][0]
+    return YOUTUBE_DEFAULT_REDIRECT_URI
+
+
+def _yt_refresh_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
+    cid = str(doc.get("client_id") or "").strip()
+    csec = str(doc.get("client_secret") or "").strip()
+    rtok = str(doc.get("refresh_token") or "").strip()
+    if not (cid and csec and rtok):
+        raise RuntimeError("YouTube OAuth session lacks refresh_token/client credentials. Run `youtube auth start`.")
+    status, _, payload = http_json(
+        YOUTUBE_TOKEN_ENDPOINT,
+        method="POST",
+        form_body={
+            "client_id": cid,
+            "client_secret": csec,
+            "refresh_token": rtok,
+            "grant_type": "refresh_token",
+        },
+        timeout=30.0,
+    )
+    if status != 200 or not isinstance(payload, dict) or not payload.get("access_token"):
+        err = payload.get("error") if isinstance(payload, dict) else f"HTTP {status}"
+        desc = payload.get("error_description") if isinstance(payload, dict) else str(payload)[:200]
+        raise RuntimeError(f"YouTube token refresh failed ({err}): {desc}")
+    now = utc_now()
+    expires_in = int(payload.get("expires_in") or 3600)
+    updated = dict(doc)
+    updated["access_token"] = payload["access_token"]
+    if payload.get("refresh_token"):
+        updated["refresh_token"] = payload["refresh_token"]
+    if payload.get("scope"):
+        updated["scopes"] = payload["scope"]
+    updated["obtained_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    updated["expires_at"] = (now + datetime.timedelta(seconds=expires_in)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _yt_save_auth(updated)
+    return updated
+
+
+def _yt_ensure_token(force_refresh: bool = False) -> Tuple[str, Dict[str, Any]]:
+    doc = _yt_load_auth()
+    if not doc or not (doc.get("access_token") or doc.get("refresh_token")):
+        raise RuntimeError(
+            "YouTube is not connected yet. Run `youtube auth start --client-secret-file <client_secret.json>`."
+        )
+    exp = parse_iso_utc(str(doc.get("expires_at") or ""))
+    needs_refresh = force_refresh or not doc.get("access_token") or not exp or exp <= utc_now() + datetime.timedelta(seconds=120)
+    if needs_refresh:
+        try:
+            doc = _yt_refresh_doc(doc)
+        except RuntimeError as first_err:
+            # Resync once from Drive in case another VM/chat refreshed or re-authorized
+            if "invalid_grant" in str(first_err).lower():
+                fresh = _yt_load_auth(force_drive=True)
+                if fresh and fresh.get("refresh_token") and fresh.get("refresh_token") != doc.get("refresh_token"):
+                    doc = _yt_refresh_doc(fresh)
+                else:
+                    raise
+            else:
+                raise
+    return str(doc["access_token"]), doc
+
+
+def _yt_build_url(base_url: str, rel_path: str, params: Optional[Dict[str, Any]] = None) -> str:
+    raw = (rel_path or "").strip()
+    if not raw or raw.startswith("//") or "://" in raw:
+        raise RuntimeError(f"Invalid relative YouTube API path: {rel_path!r}")
+    cleaned = raw.lstrip("/")
+    if not cleaned or ".." in cleaned.split("/"):
+        raise RuntimeError(f"Invalid relative YouTube API path: {rel_path!r}")
+    url = f"{base_url.rstrip('/')}/{cleaned}"
+    if params:
+        pairs = [(k, str(v)) for k, v in params.items() if v is not None and str(v) != ""]
+        if pairs:
+            sep = "&" if "?" in url else "?"
+            url = f"{url}{sep}{urllib.parse.urlencode(pairs)}"
+    return url
+
+
+def _yt_api_json(
+    method: str,
+    rel_path: str,
+    params: Optional[Dict[str, Any]] = None,
+    json_body: Optional[Any] = None,
+    base_url: str = YOUTUBE_API_BASE,
+    timeout: float = 60.0,
+) -> Any:
+    url = _yt_build_url(base_url, rel_path, params)
+    for attempt in range(2):
+        token, _ = _yt_ensure_token(force_refresh=(attempt == 1))
+        status, _, payload = http_json(
+            url,
+            method=method.upper(),
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            json_body=json_body,
+            timeout=timeout,
+        )
+        if status == 401 and attempt == 0:
+            continue
+        if status == 204:
+            return {"status": "no_content"}
+        if 200 <= status < 300:
+            return payload
+        msg = ""
+        if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+            err_obj = payload["error"]
+            msg = str(err_obj.get("message") or err_obj)
+        else:
+            msg = str(payload)[:400]
+        raise RuntimeError(f"YouTube API {method.upper()} /{rel_path.lstrip('/')} failed (HTTP {status}): {msg}")
+    raise RuntimeError("YouTube API authentication failed after token refresh.")
+
+
+def _yt_fetch_my_channel_summary() -> Optional[Dict[str, Any]]:
+    resp = _yt_api_json("GET", "channels", params={"part": "snippet,statistics,contentDetails", "mine": "true"})
+    items = resp.get("items") if isinstance(resp, dict) and isinstance(resp.get("items"), list) else []
+    if not items:
+        return None
+    ch = items[0]
+    sn = ch.get("snippet") or {}
+    st = ch.get("statistics") or {}
+    cd = (ch.get("contentDetails") or {}).get("relatedPlaylists") or {}
+    return {
+        "id": ch.get("id"),
+        "title": sn.get("title"),
+        "custom_url": sn.get("customUrl"),
+        "country": sn.get("country"),
+        "uploads_playlist_id": cd.get("uploads"),
+        "subscriber_count": st.get("subscriberCount"),
+        "video_count": st.get("videoCount"),
+        "view_count": st.get("viewCount"),
+    }
+
+
+def _safe_youtube_status(verify: bool = False) -> Dict[str, Any]:
+    try:
+        doc = _yt_load_auth()
+    except Exception as exc:
+        return {"status": "error", "error": str(exc)[:200]}
+    if not doc:
+        pending = None
+        try:
+            pending = _yt_load_pending()
+        except Exception:
+            pass
+        return {
+            "status": "pending_authorization" if pending else "not_connected",
+            "auth_file": f"Antigravity_Creative_Bridge/_auth/{YOUTUBE_DRIVE_AUTH_NAME}",
+            "note": (
+                "Authorization started — run `youtube auth finish <callback_url>`."
+                if pending
+                else "Not connected yet. Run `youtube auth start --client-secret-file <client_secret.json>`."
+            ),
+        }
+    info: Dict[str, Any] = {
+        "status": "connected",
+        "client_type": doc.get("client_type") or "installed",
+        "client_id": _yt_mask(doc.get("client_id")),
+        "has_client_secret": bool(doc.get("client_secret")),
+        "has_refresh_token": bool(doc.get("refresh_token")),
+        "scopes": str(doc.get("scopes") or "").split(),
+        "obtained_at": doc.get("obtained_at"),
+        "expires_at": doc.get("expires_at"),
+        "channel": doc.get("channel"),
+        "auth_file": f"Antigravity_Creative_Bridge/_auth/{YOUTUBE_DRIVE_AUTH_NAME}",
+    }
+    if verify:
+        try:
+            ch = _yt_fetch_my_channel_summary()
+            info["verified"] = True
+            info["channel"] = ch
+            if ch:
+                latest = _yt_load_auth() or doc
+                latest["channel"] = ch
+                _yt_save_auth(latest)
+                info["expires_at"] = latest.get("expires_at")
+        except Exception as exc:
+            info["status"] = "needs_reauth" if "invalid_grant" in str(exc).lower() else "verify_failed"
+            info["verified"] = False
+            info["error"] = str(exc)[:300]
+    return info
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        return None
+
+
+def _yt_set_thumbnail(video_id: str, image_path: Path) -> Dict[str, Any]:
+    if not image_path.is_file():
+        raise RuntimeError(f"Thumbnail file not found: {image_path}")
+    size = image_path.stat().st_size
+    if size <= 0 or size > 2 * 1024 * 1024:
+        raise RuntimeError(f"YouTube thumbnail must be between 1 byte and 2 MB (got {size} bytes).")
+    mime_type, _ = mimetypes.guess_type(image_path.name)
+    if mime_type not in ("image/jpeg", "image/png", "image/webp"):
+        raise RuntimeError(f"Unsupported thumbnail format ({mime_type}); use .jpg, .png, or .webp.")
+    data = image_path.read_bytes()
+    url = _yt_build_url(YOUTUBE_UPLOAD_BASE, "thumbnails/set", {"videoId": video_id, "uploadType": "media"})
+    for attempt in range(2):
+        token, _ = _yt_ensure_token(force_refresh=(attempt == 1))
+        status, _, raw = http_request(
+            url,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": mime_type,
+                "Content-Length": str(size),
+            },
+            body=data,
+            timeout=120.0,
+        )
+        if status == 401 and attempt == 0:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if 200 <= status < 300:
+            return json.loads(text) if text.strip() else {"status": "ok"}
+        raise RuntimeError(f"Thumbnail upload failed (HTTP {status}): {text[:400]}")
+    raise RuntimeError("Thumbnail upload failed after token refresh.")
+
+
+def _yt_upload_resumable(
+    video_path: Path,
+    metadata: Dict[str, Any],
+    chunk_mb: int = 16,
+    mime_type: Optional[str] = None,
+) -> Dict[str, Any]:
+    if not video_path.is_file():
+        raise RuntimeError(f"Video file not found: {video_path}")
+    total_size = video_path.stat().st_size
+    if total_size <= 0:
+        raise RuntimeError(f"Video file is empty: {video_path}")
+    ctype = mime_type or mimetypes.guess_type(video_path.name)[0] or "video/mp4"
+    # Resumable upload chunks MUST be a multiple of 256 KiB
+    unit = 256 * 1024
+    chunk_size = max(unit, ((max(1, int(chunk_mb)) * 1024 * 1024) // unit) * unit)
+
+    init_url = _yt_build_url(
+        YOUTUBE_UPLOAD_BASE,
+        "videos",
+        {"uploadType": "resumable", "part": "snippet,status"},
+    )
+    meta_bytes = json.dumps(metadata).encode("utf-8")
+    session_url: Optional[str] = None
+    for attempt in range(2):
+        token, _ = _yt_ensure_token(force_refresh=(attempt == 1))
+        status, resp_headers, raw = http_request(
+            init_url,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json; charset=UTF-8",
+                "Content-Length": str(len(meta_bytes)),
+                "X-Upload-Content-Length": str(total_size),
+                "X-Upload-Content-Type": ctype,
+            },
+            body=meta_bytes,
+            timeout=60.0,
+        )
+        if status == 401 and attempt == 0:
+            continue
+        if status in (200, 201) and resp_headers.get("location"):
+            session_url = resp_headers["location"].strip()
+            break
+        raise RuntimeError(f"YouTube upload session init failed (HTTP {status}): {raw.decode('utf-8', errors='replace')[:400]}")
+
+    if not session_url or not session_url.startswith("https://www.googleapis.com/upload/youtube/"):
+        raise RuntimeError("YouTube returned an unexpected upload session URL.")
+
+    opener = urllib.request.build_opener(_NoRedirectHandler)
+    offset = 0
+    retries = 0
+    range_re = re.compile(r"bytes=0-(\d+)")
+
+    with open(video_path, "rb") as fh:
+        while offset < total_size:
+            fh.seek(offset)
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                break
+            end = offset + len(chunk) - 1
+            headers = {
+                "Content-Type": ctype,
+                "Content-Length": str(len(chunk)),
+                "Content-Range": f"bytes {offset}-{end}/{total_size}",
+                "User-Agent": f"Antigravity-Creative-Studio/{VERSION}",
+            }
+            req = urllib.request.Request(session_url, data=chunk, headers=headers, method="PUT")
+            try:
+                with opener.open(req, timeout=300.0) as resp:
+                    status = resp.status
+                    body_bytes = resp.read()
+                    if status in (200, 201):
+                        print(f"[youtube] uploaded 100% ({total_size}/{total_size} bytes)", file=sys.stderr)
+                        return json.loads(body_bytes.decode("utf-8", errors="replace"))
+                    raise RuntimeError(f"Unexpected upload response HTTP {status}")
+            except urllib.error.HTTPError as e:
+                if e.code == 308:
+                    retries = 0
+                    rng = e.headers.get("Range") if e.headers else None
+                    m = range_re.search(rng or "")
+                    offset = int(m.group(1)) + 1 if m else end + 1
+                    pct = (offset / total_size) * 100.0
+                    print(f"[youtube] uploaded {pct:.1f}% ({offset}/{total_size} bytes)", file=sys.stderr)
+                    continue
+                if e.code in (429, 500, 502, 503, 504) and retries < 5:
+                    retries += 1
+                    time.sleep(min(16.0, 1.5 * (2 ** (retries - 1))))
+                    # Probe current uploaded offset before retrying
+                    probe = urllib.request.Request(
+                        session_url,
+                        headers={"Content-Length": "0", "Content-Range": f"bytes */{total_size}"},
+                        method="PUT",
+                    )
+                    try:
+                        with opener.open(probe, timeout=60.0) as presp:
+                            if presp.status in (200, 201):
+                                return json.loads(presp.read().decode("utf-8", errors="replace"))
+                    except urllib.error.HTTPError as pe:
+                        if pe.code == 308:
+                            rng = pe.headers.get("Range") if pe.headers else None
+                            m = range_re.search(rng or "")
+                            offset = int(m.group(1)) + 1 if m else 0
+                    continue
+                err_txt = e.read().decode("utf-8", errors="replace")[:400]
+                raise RuntimeError(f"YouTube upload chunk failed at byte {offset} (HTTP {e.code}): {err_txt}")
+    raise RuntimeError("YouTube resumable upload ended before server returned the created video resource.")
+
+
+def cmd_youtube_status(args: argparse.Namespace) -> int:
+    print(json.dumps(_safe_youtube_status(verify=args.verify), indent=2))
+    return 0
+
+
+def cmd_youtube_auth_start(args: argparse.Namespace) -> int:
+    cfg: Optional[Dict[str, Any]] = None
+    if args.client_secret_file:
+        p = Path(args.client_secret_file)
+        if not p.is_file():
+            raise RuntimeError(f"Client secret JSON file not found: {p}")
+        cfg = _yt_extract_client_config(json.loads(p.read_text(encoding="utf-8-sig")))
+    elif args.client_secret_json_stdin:
+        raw_text = sys.stdin.read()
+        cfg = _yt_extract_client_config(json.loads(raw_text))
+    elif args.client_id:
+        csec = sys.stdin.read().strip() if args.client_secret_stdin else (args.client_secret or "").strip()
+        if not csec:
+            raise RuntimeError("Provide --client-secret or --client-secret-stdin alongside --client-id.")
+        cfg = _yt_extract_client_config({"client_type": args.client_type, "client_id": args.client_id, "client_secret": csec})
+    else:
+        existing = _yt_load_auth()
+        if existing and existing.get("client_id") and existing.get("client_secret"):
+            cfg = _yt_extract_client_config(existing)
+        else:
+            raise RuntimeError(
+                "No saved YouTube OAuth client found. Pass --client-secret-file <client_secret.json>, "
+                "--client-secret-json-stdin, or --client-id + --client-secret-stdin."
+            )
+
+    redirect_uri = _yt_pick_redirect_uri(cfg, args.redirect_uri)
+    scopes = " ".join((args.scopes or YOUTUBE_DEFAULT_SCOPES).split())
+    verifier, challenge = pkce_pair()
+    state = secrets.token_urlsafe(24)
+
+    pending = {
+        "client_type": cfg["client_type"],
+        "client_id": cfg["client_id"],
+        "client_secret": cfg["client_secret"],
+        "redirect_uri": redirect_uri,
+        "scopes": scopes,
+        "code_verifier": verifier,
+        "state": state,
+        "created_at": utc_now_iso(),
+    }
+    _yt_save_pending(pending)
+
+    params = {
+        "client_id": cfg["client_id"],
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": scopes,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "access_type": "offline",
+        "prompt": "consent",
+        "include_granted_scopes": "true",
+    }
+    auth_url = f"{YOUTUBE_AUTH_ENDPOINT}?{urllib.parse.urlencode(params)}"
+    print(
+        json.dumps(
+            {
+                "status": "authorization_required",
+                "client_type": cfg["client_type"],
+                "client_id": _yt_mask(cfg["client_id"]),
+                "redirect_uri": redirect_uri,
+                "scopes": scopes.split(),
+                "authorize_url": auth_url,
+                "next_step": "Open authorize_url in your browser, approve YouTube access, then copy the full redirected http://127.0.0.1:... URL from the address bar (it is normal for the page to show connection refused) and pass it to `youtube auth finish <callback_url>`.",
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_youtube_auth_finish(args: argparse.Namespace) -> int:
+    pending = _yt_load_pending()
+    if not pending:
+        raise RuntimeError("No pending YouTube OAuth login found. Run `youtube auth start` first.")
+    raw = (args.callback or "").strip()
+    if raw.startswith(("http://", "https://")):
+        parsed = urllib.parse.urlparse(raw)
+        qs = urllib.parse.parse_qs(parsed.query)
+        if qs.get("error"):
+            err = qs["error"][0]
+            desc = (qs.get("error_description") or [""])[0]
+            raise RuntimeError(f"Google OAuth returned error `{err}`: {desc}")
+        code = (qs.get("code") or [""])[0].strip()
+        state = (qs.get("state") or [""])[0].strip()
+        if state and pending.get("state") and not secrets.compare_digest(state, str(pending["state"])):
+            raise RuntimeError("OAuth state mismatch. Re-run `youtube auth start` and use the newest sign-in link.")
+    else:
+        code = raw
+    if not code:
+        raise RuntimeError("Could not find `code` parameter in the pasted callback URL.")
+
+    status, _, payload = http_json(
+        YOUTUBE_TOKEN_ENDPOINT,
+        method="POST",
+        form_body={
+            "client_id": pending["client_id"],
+            "client_secret": pending["client_secret"],
+            "code": code,
+            "code_verifier": pending["code_verifier"],
+            "redirect_uri": pending["redirect_uri"],
+            "grant_type": "authorization_code",
+        },
+        timeout=30.0,
+    )
+    if status != 200 or not isinstance(payload, dict) or not payload.get("access_token"):
+        err = payload.get("error") if isinstance(payload, dict) else f"HTTP {status}"
+        desc = payload.get("error_description") if isinstance(payload, dict) else str(payload)[:250]
+        raise RuntimeError(f"YouTube token exchange failed ({err}): {desc}")
+
+    existing = _yt_load_auth() or {}
+    now = utc_now()
+    expires_in = int(payload.get("expires_in") or 3600)
+    doc = {
+        "client_type": pending.get("client_type") or "installed",
+        "client_id": pending["client_id"],
+        "client_secret": pending["client_secret"],
+        "redirect_uri": pending["redirect_uri"],
+        "scopes": payload.get("scope") or pending.get("scopes") or YOUTUBE_DEFAULT_SCOPES,
+        "access_token": payload["access_token"],
+        "refresh_token": payload.get("refresh_token") or existing.get("refresh_token"),
+        "obtained_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires_at": (now + datetime.timedelta(seconds=expires_in)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "channel": None,
+    }
+    _yt_save_auth(doc)
+    _yt_clear_pending()
+
+    channel = None
+    channel_warning = None
+    try:
+        channel = _yt_fetch_my_channel_summary()
+        if channel:
+            doc["channel"] = channel
+            _yt_save_auth(doc)
+    except Exception as exc:
+        channel_warning = str(exc)[:300]
+
+    out: Dict[str, Any] = {
+        "status": "connected",
+        "client_id": _yt_mask(doc["client_id"]),
+        "has_refresh_token": bool(doc.get("refresh_token")),
+        "scopes": str(doc["scopes"]).split(),
+        "expires_at": doc["expires_at"],
+        "persisted_to_drive": drive_available(),
+        "drive_auth_file": f"Antigravity_Creative_Bridge/_auth/{YOUTUBE_DRIVE_AUTH_NAME}",
+        "channel": channel,
+    }
+    if channel_warning:
+        out["warning"] = channel_warning
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_youtube_auth_logout(args: argparse.Namespace) -> int:
+    doc = _yt_load_auth()
+    revoked = False
+    if doc:
+        tok = doc.get("refresh_token") or doc.get("access_token")
+        if tok:
+            try:
+                st, _, _ = http_request(
+                    YOUTUBE_REVOKE_ENDPOINT,
+                    method="POST",
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    body=urllib.parse.urlencode({"token": tok}).encode("utf-8"),
+                    timeout=15.0,
+                )
+                revoked = (st == 200)
+            except Exception:
+                pass
+    if YOUTUBE_LOCAL_AUTH_PATH.exists():
+        YOUTUBE_LOCAL_AUTH_PATH.unlink()
+    trashed = drive_trash_named(DRIVE_FOLDERS["auth"], YOUTUBE_DRIVE_AUTH_NAME)
+    _yt_clear_pending()
+    print(json.dumps({"status": "logged_out", "google_token_revoked": revoked, "drive_auth_trashed": trashed}, indent=2))
+    return 0
+
+
+def cmd_youtube_channel(args: argparse.Namespace) -> int:
+    resp = _yt_api_json("GET", "channels", params={"part": "snippet,statistics,contentDetails,status", "mine": "true"})
+    print(json.dumps(resp, indent=2))
+    return 0
+
+
+def cmd_youtube_videos(args: argparse.Namespace) -> int:
+    ch = _yt_fetch_my_channel_summary()
+    if not ch or not ch.get("uploads_playlist_id"):
+        print(json.dumps({"channel": ch, "count": 0, "videos": []}, indent=2))
+        return 0
+    pl = _yt_api_json(
+        "GET",
+        "playlistItems",
+        params={
+            "part": "contentDetails",
+            "playlistId": ch["uploads_playlist_id"],
+            "maxResults": max(1, min(50, int(args.max))),
+            "pageToken": args.page_token or None,
+        },
+    )
+    ids = [
+        (it.get("contentDetails") or {}).get("videoId")
+        for it in (pl.get("items") or [])
+        if (it.get("contentDetails") or {}).get("videoId")
+    ]
+    videos: List[Dict[str, Any]] = []
+    if ids:
+        vresp = _yt_api_json(
+            "GET",
+            "videos",
+            params={"part": "snippet,contentDetails,statistics,status", "id": ",".join(ids)},
+        )
+        for v in vresp.get("items") or []:
+            sn = v.get("snippet") or {}
+            st = v.get("statistics") or {}
+            vs = v.get("status") or {}
+            cd = v.get("contentDetails") or {}
+            vid = v.get("id")
+            videos.append(
+                {
+                    "id": vid,
+                    "url": f"https://www.youtube.com/watch?v={vid}",
+                    "title": sn.get("title"),
+                    "published_at": sn.get("publishedAt"),
+                    "privacy": vs.get("privacyStatus"),
+                    "publish_at": vs.get("publishAt"),
+                    "upload_status": vs.get("uploadStatus"),
+                    "duration": cd.get("duration"),
+                    "views": st.get("viewCount"),
+                    "likes": st.get("likeCount"),
+                    "comments": st.get("commentCount"),
+                }
+            )
+    print(
+        json.dumps(
+            {
+                "channel": ch.get("title"),
+                "count": len(videos),
+                "next_page_token": pl.get("nextPageToken"),
+                "videos": videos,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_youtube_video(args: argparse.Namespace) -> int:
+    vid = parse_youtube_video_id(args.video)
+    resp = _yt_api_json("GET", "videos", params={"part": "snippet,contentDetails,statistics,status", "id": vid})
+    items = resp.get("items") or []
+    if not items:
+        raise RuntimeError(f"YouTube video not found: {vid}")
+    print(json.dumps(items[0], indent=2))
+    return 0
+
+
+def cmd_youtube_search(args: argparse.Namespace) -> int:
+    resp = _yt_api_json(
+        "GET",
+        "search",
+        params={
+            "part": "snippet",
+            "q": args.query,
+            "type": args.type,
+            "order": args.order,
+            "channelId": args.channel_id or None,
+            "maxResults": max(1, min(50, int(args.max))),
+        },
+    )
+    items = []
+    for it in resp.get("items") or []:
+        id_obj = it.get("id") or {}
+        sn = it.get("snippet") or {}
+        vid = id_obj.get("videoId")
+        cid = id_obj.get("channelId")
+        pid = id_obj.get("playlistId")
+        items.append(
+            {
+                "kind": id_obj.get("kind"),
+                "video_id": vid,
+                "channel_id": cid or sn.get("channelId"),
+                "playlist_id": pid,
+                "url": (
+                    f"https://www.youtube.com/watch?v={vid}"
+                    if vid
+                    else f"https://www.youtube.com/playlist?list={pid}"
+                    if pid
+                    else f"https://www.youtube.com/channel/{cid}"
+                    if cid
+                    else None
+                ),
+                "title": sn.get("title"),
+                "channel_title": sn.get("channelTitle"),
+                "published_at": sn.get("publishedAt"),
+                "description": sn.get("description"),
+            }
+        )
+    print(json.dumps({"query": args.query, "count": len(items), "items": items}, indent=2))
+    return 0
+
+
+def cmd_youtube_upload(args: argparse.Namespace) -> int:
+    description = args.description or ""
+    if args.description_file:
+        description = Path(args.description_file).read_text(encoding="utf-8")
+    tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
+    snippet: Dict[str, Any] = {
+        "title": args.title,
+        "description": description,
+        "categoryId": str(args.category_id or "22"),
+    }
+    if tags:
+        snippet["tags"] = tags
+    if args.language:
+        snippet["defaultLanguage"] = args.language
+    privacy = "private" if args.publish_at else args.privacy
+    status_obj: Dict[str, Any] = {
+        "privacyStatus": privacy,
+        "selfDeclaredMadeForKids": bool(args.made_for_kids),
+    }
+    if args.publish_at:
+        status_obj["publishAt"] = args.publish_at
+
+    created = _yt_upload_resumable(
+        Path(args.file),
+        {"snippet": snippet, "status": status_obj},
+        chunk_mb=args.chunk_mb,
+        mime_type=args.mime_type or None,
+    )
+    vid = created.get("id")
+    out: Dict[str, Any] = {
+        "status": "uploaded",
+        "video_id": vid,
+        "url": f"https://www.youtube.com/watch?v={vid}" if vid else None,
+        "studio_url": f"https://studio.youtube.com/video/{vid}/edit" if vid else None,
+        "title": (created.get("snippet") or {}).get("title"),
+        "privacy": (created.get("status") or {}).get("privacyStatus"),
+        "publish_at": (created.get("status") or {}).get("publishAt"),
+        "upload_status": (created.get("status") or {}).get("uploadStatus"),
+    }
+    if vid and args.thumbnail:
+        _yt_set_thumbnail(vid, Path(args.thumbnail))
+        out["thumbnail_uploaded"] = True
+    if vid and args.playlist_id:
+        _yt_api_json(
+            "POST",
+            "playlistItems",
+            params={"part": "snippet"},
+            json_body={
+                "snippet": {
+                    "playlistId": args.playlist_id,
+                    "resourceId": {"kind": "youtube#video", "videoId": vid},
+                }
+            },
+        )
+        out["added_to_playlist"] = args.playlist_id
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_youtube_update(args: argparse.Namespace) -> int:
+    vid = parse_youtube_video_id(args.video)
+    cur_resp = _yt_api_json("GET", "videos", params={"part": "snippet,status", "id": vid})
+    items = cur_resp.get("items") or []
+    if not items:
+        raise RuntimeError(f"YouTube video not found: {vid}")
+    cur = items[0]
+    sn = dict(cur.get("snippet") or {})
+    st = dict(cur.get("status") or {})
+
+    if args.title is not None:
+        sn["title"] = args.title
+    if args.description_file:
+        sn["description"] = Path(args.description_file).read_text(encoding="utf-8")
+    elif args.description is not None:
+        sn["description"] = args.description
+    if args.tags is not None:
+        sn["tags"] = [t.strip() for t in args.tags.split(",") if t.strip()]
+    if args.category_id is not None:
+        sn["categoryId"] = str(args.category_id)
+    if args.privacy is not None:
+        st["privacyStatus"] = args.privacy
+    if args.publish_at is not None:
+        st["privacyStatus"] = "private"
+        st["publishAt"] = args.publish_at
+
+    # Keep only writable fields expected by videos.update
+    snippet_payload = {
+        k: sn[k]
+        for k in ("title", "description", "tags", "categoryId", "defaultLanguage", "defaultAudioLanguage")
+        if k in sn
+    }
+    status_payload = {
+        k: st[k]
+        for k in ("privacyStatus", "publishAt", "embeddable", "license", "publicStatsViewable", "selfDeclaredMadeForKids")
+        if k in st
+    }
+    updated = _yt_api_json(
+        "PUT",
+        "videos",
+        params={"part": "snippet,status"},
+        json_body={"id": vid, "snippet": snippet_payload, "status": status_payload},
+    )
+    out: Dict[str, Any] = {
+        "status": "updated",
+        "video_id": vid,
+        "url": f"https://www.youtube.com/watch?v={vid}",
+        "title": (updated.get("snippet") or {}).get("title"),
+        "privacy": (updated.get("status") or {}).get("privacyStatus"),
+        "publish_at": (updated.get("status") or {}).get("publishAt"),
+    }
+    if args.thumbnail:
+        _yt_set_thumbnail(vid, Path(args.thumbnail))
+        out["thumbnail_uploaded"] = True
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_youtube_thumbnail(args: argparse.Namespace) -> int:
+    vid = parse_youtube_video_id(args.video)
+    resp = _yt_set_thumbnail(vid, Path(args.image))
+    print(json.dumps({"status": "thumbnail_updated", "video_id": vid, "response": resp}, indent=2))
+    return 0
+
+
+def cmd_youtube_playlists(args: argparse.Namespace) -> int:
+    resp = _yt_api_json(
+        "GET",
+        "playlists",
+        params={
+            "part": "snippet,contentDetails,status",
+            "mine": "true",
+            "maxResults": max(1, min(50, int(args.max))),
+        },
+    )
+    items = [
+        {
+            "id": p.get("id"),
+            "title": (p.get("snippet") or {}).get("title"),
+            "privacy": (p.get("status") or {}).get("privacyStatus"),
+            "item_count": (p.get("contentDetails") or {}).get("itemCount"),
+            "url": f"https://www.youtube.com/playlist?list={p.get('id')}",
+        }
+        for p in (resp.get("items") or [])
+    ]
+    print(json.dumps({"count": len(items), "playlists": items}, indent=2))
+    return 0
+
+
+def cmd_youtube_comments(args: argparse.Namespace) -> int:
+    vid = parse_youtube_video_id(args.video)
+    resp = _yt_api_json(
+        "GET",
+        "commentThreads",
+        params={
+            "part": "snippet,replies",
+            "videoId": vid,
+            "maxResults": max(1, min(100, int(args.max))),
+            "order": args.order,
+            "textFormat": "plainText",
+        },
+    )
+    threads = []
+    for th in resp.get("items") or []:
+        top = ((th.get("snippet") or {}).get("topLevelComment") or {})
+        tsn = top.get("snippet") or {}
+        replies = [
+            {
+                "id": r.get("id"),
+                "author": (r.get("snippet") or {}).get("authorDisplayName"),
+                "text": (r.get("snippet") or {}).get("textDisplay"),
+                "likes": (r.get("snippet") or {}).get("likeCount"),
+                "published_at": (r.get("snippet") or {}).get("publishedAt"),
+            }
+            for r in ((th.get("replies") or {}).get("comments") or [])
+        ]
+        threads.append(
+            {
+                "id": top.get("id") or th.get("id"),
+                "author": tsn.get("authorDisplayName"),
+                "text": tsn.get("textDisplay"),
+                "likes": tsn.get("likeCount"),
+                "published_at": tsn.get("publishedAt"),
+                "total_reply_count": (th.get("snippet") or {}).get("totalReplyCount", 0),
+                "replies": replies,
+            }
+        )
+    print(json.dumps({"video_id": vid, "count": len(threads), "comments": threads}, indent=2))
+    return 0
+
+
+def cmd_youtube_comment_reply(args: argparse.Namespace) -> int:
+    resp = _yt_api_json(
+        "POST",
+        "comments",
+        params={"part": "snippet"},
+        json_body={"snippet": {"parentId": args.parent_id, "textOriginal": args.text}},
+    )
+    print(
+        json.dumps(
+            {
+                "status": "replied",
+                "comment_id": resp.get("id"),
+                "parent_id": args.parent_id,
+                "text": (resp.get("snippet") or {}).get("textDisplay"),
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_youtube_analytics(args: argparse.Namespace) -> int:
+    today = utc_now().date()
+    end_date = args.end or today.isoformat()
+    start_date = args.start or (today - datetime.timedelta(days=max(1, int(args.days)))).isoformat()
+    params: Dict[str, Any] = {
+        "ids": "channel==MINE",
+        "startDate": start_date,
+        "endDate": end_date,
+        "metrics": args.metrics,
+    }
+    if args.dimensions:
+        params["dimensions"] = args.dimensions
+    if args.video:
+        params["filters"] = f"video=={parse_youtube_video_id(args.video)}"
+    if args.sort:
+        params["sort"] = args.sort
+    if args.max:
+        params["maxResults"] = max(1, min(200, int(args.max)))
+    resp = _yt_api_json("GET", "reports", params=params, base_url=YOUTUBE_ANALYTICS_BASE)
+    headers = [c.get("name") for c in (resp.get("columnHeaders") or [])]
+    rows = [dict(zip(headers, r)) for r in (resp.get("rows") or [])] if headers else []
+    print(json.dumps({"start_date": start_date, "end_date": end_date, "columns": headers, "row_count": len(rows), "rows": rows}, indent=2))
+    return 0
+
+
+def cmd_youtube_retention(args: argparse.Namespace) -> int:
+    vid = parse_youtube_video_id(args.video)
+    today = utc_now().date().isoformat()
+    start_date = args.start or "2010-01-01"
+    end_date = args.end or today
+    params = {
+        "ids": "channel==MINE",
+        "startDate": start_date,
+        "endDate": end_date,
+        "metrics": "audienceWatchRatio,relativeRetentionPerformance",
+        "dimensions": "elapsedVideoTimeRatio",
+        "filters": f"video=={vid};audienceType=={args.audience_type}",
+        "sort": "elapsedVideoTimeRatio",
+    }
+    resp = _yt_api_json("GET", "reports", params=params, base_url=YOUTUBE_ANALYTICS_BASE)
+    headers = [c.get("name") for c in (resp.get("columnHeaders") or [])]
+    rows = [dict(zip(headers, r)) for r in (resp.get("rows") or [])] if headers else []
+    print(
+        json.dumps(
+            {
+                "video_id": vid,
+                "url": f"https://www.youtube.com/watch?v={vid}",
+                "audience_type": args.audience_type,
+                "start_date": start_date,
+                "end_date": end_date,
+                "points": len(rows),
+                "rows": rows,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_youtube_captions(args: argparse.Namespace) -> int:
+    vid = parse_youtube_video_id(args.video)
+    resp = _yt_api_json("GET", "captions", params={"part": "snippet", "videoId": vid})
+    tracks = [
+        {
+            "id": it.get("id"),
+            "language": (it.get("snippet") or {}).get("language"),
+            "name": (it.get("snippet") or {}).get("name"),
+            "track_kind": (it.get("snippet") or {}).get("trackKind"),
+            "status": (it.get("snippet") or {}).get("status"),
+            "last_updated": (it.get("snippet") or {}).get("lastUpdated"),
+        }
+        for it in (resp.get("items") or [])
+    ]
+    out: Dict[str, Any] = {"video_id": vid, "count": len(tracks), "tracks": tracks}
+    if args.download_id or args.download_lang:
+        chosen = None
+        if args.download_id:
+            chosen = next((t for t in tracks if t["id"] == args.download_id), None)
+        else:
+            lang = args.download_lang.lower()
+            chosen = next((t for t in tracks if str(t.get("language") or "").lower() == lang and t.get("track_kind") != "ASR"), None)
+            if not chosen:
+                chosen = next((t for t in tracks if str(t.get("language") or "").lower().startswith(lang)), None)
+        if not chosen:
+            raise RuntimeError("No matching caption track found for this video.")
+        dl_url = _yt_build_url(YOUTUBE_API_BASE, f"captions/{urllib.parse.quote(str(chosen['id']), safe='')}", {"tfmt": args.tfmt})
+        raw_bytes: Optional[bytes] = None
+        for attempt in range(2):
+            token, _ = _yt_ensure_token(force_refresh=(attempt == 1))
+            st, _, data = http_request(dl_url, method="GET", headers={"Authorization": f"Bearer {token}"}, timeout=60.0)
+            if st == 401 and attempt == 0:
+                continue
+            if 200 <= st < 300:
+                raw_bytes = data
+                break
+            raise RuntimeError(f"Caption download failed (HTTP {st}): {data.decode('utf-8', errors='replace')[:300]}")
+        dest = Path(args.out) if args.out else Path(f"/tmp/creative_studio/youtube/{vid}_{chosen.get('language') or 'cap'}.{args.tfmt}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(raw_bytes or b"")
+        out["downloaded"] = {"track": chosen, "format": args.tfmt, "path": str(dest), "size_bytes": len(raw_bytes or b"")}
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_youtube_api(args: argparse.Namespace) -> int:
+    params: Dict[str, Any] = {}
+    for kv in args.query or []:
+        if "=" not in kv:
+            raise RuntimeError(f"Expected --query key=value, got: {kv!r}")
+        k, v = kv.split("=", 1)
+        params[k.strip()] = v.strip()
+    body = json.loads(args.body) if args.body else None
+    base = YOUTUBE_ANALYTICS_BASE if args.analytics else YOUTUBE_API_BASE
+    resp = _yt_api_json(args.method.upper(), args.path, params=params, json_body=body, base_url=base)
+    print(json.dumps(resp, indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Google Flow + Chrome Browser Bridge Commands
 # ---------------------------------------------------------------------------
 
@@ -2750,6 +3852,138 @@ def build_parser() -> argparse.ArgumentParser:
     p_slr.add_argument("--markdown", action="store_true", help="Print a human-readable Markdown revision checklist instead of JSON")
     p_slr.add_argument("--save-json", default="", help="Also save the full structured JSON payload to this file path")
     p_slr.set_defaults(func=cmd_seamlift_read)
+
+    # YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE + Drive Persistence)
+    p_yt = sub.add_parser("youtube", aliases=["yt"], help="YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE persisted in Drive _auth)")
+    s_yt = p_yt.add_subparsers(dest="yt_cmd", required=True)
+
+    p_yts = s_yt.add_parser("status", help="Show YouTube OAuth connection status (and live channel with --verify)")
+    p_yts.add_argument("--verify", action="store_true", help="Refresh token if needed and query connected channel")
+    p_yts.set_defaults(func=cmd_youtube_status)
+
+    p_yta = s_yt.add_parser("auth", help="Connect, finish, or disconnect YouTube OAuth 2.0 login")
+    s_yta = p_yta.add_subparsers(dest="yt_auth_cmd", required=True)
+
+    p_ytas = s_yta.add_parser("start", help="Start Google OAuth 2.0 PKCE consent flow using client_secret.json (or saved client)")
+    p_ytas.add_argument("--client-secret-file", default="", help="Path to downloaded Google Cloud OAuth client_secret_*.json")
+    p_ytas.add_argument("--client-secret-json-stdin", action="store_true", help="Read full Google Cloud OAuth client JSON from stdin")
+    p_ytas.add_argument("--client-id", default="", help="Google Cloud OAuth Client ID (if not passing JSON)")
+    p_ytas.add_argument("--client-secret", default="", help="Google Cloud OAuth Client Secret (prefer --client-secret-stdin)")
+    p_ytas.add_argument("--client-secret-stdin", action="store_true", help="Read Google Cloud OAuth Client Secret from stdin")
+    p_ytas.add_argument("--client-type", choices=["installed", "web"], default="installed", help="OAuth client type (default: installed / Desktop app)")
+    p_ytas.add_argument("--redirect-uri", default="", help=f"Optional redirect URI override (default: {YOUTUBE_DEFAULT_REDIRECT_URI})")
+    p_ytas.add_argument("--scopes", default="", help="Optional space-separated Google OAuth scopes override")
+    p_ytas.set_defaults(func=cmd_youtube_auth_start)
+
+    p_ytaf = s_yta.add_parser("finish", help="Exchange pasted redirect callback URL (or code) for persistent Drive-stored refresh token")
+    p_ytaf.add_argument("callback", help="Full redirected http://127.0.0.1:... URL or raw authorization code")
+    p_ytaf.set_defaults(func=cmd_youtube_auth_finish)
+
+    p_ytal = s_yta.add_parser("logout", help="Revoke YouTube token and delete local + Drive _auth/youtube_oauth.json")
+    p_ytal.set_defaults(func=cmd_youtube_auth_logout)
+
+    p_ytc = s_yt.add_parser("channel", help="Fetch full details & stats for the connected YouTube channel")
+    p_ytc.set_defaults(func=cmd_youtube_channel)
+
+    p_ytv = s_yt.add_parser("videos", help="List recent uploads (incl. private/unlisted/scheduled) on your channel (~2 quota units)")
+    p_ytv.add_argument("--max", type=int, default=20, help="Number of videos to return (1-50)")
+    p_ytv.add_argument("--page-token", default="", help="Optional next_page_token")
+    p_ytv.set_defaults(func=cmd_youtube_videos)
+
+    p_ytv1 = s_yt.add_parser("video", help="Get snippet, status, duration & statistics for a video URL or ID")
+    p_ytv1.add_argument("video", help="YouTube URL (watch/shorts/youtu.be/studio) or 11-char video ID")
+    p_ytv1.set_defaults(func=cmd_youtube_video)
+
+    p_ytq = s_yt.add_parser("search", help="Search YouTube videos/channels/playlists (note: 100 quota units per call)")
+    p_ytq.add_argument("query", help="Search query")
+    p_ytq.add_argument("--max", type=int, default=10, help="Max results (1-50)")
+    p_ytq.add_argument("--channel-id", default="", help="Restrict results to a specific channel ID")
+    p_ytq.add_argument("--order", choices=["relevance", "date", "viewCount", "rating", "title"], default="relevance")
+    p_ytq.add_argument("--type", choices=["video", "channel", "playlist"], default="video")
+    p_ytq.set_defaults(func=cmd_youtube_search)
+
+    p_ytu = s_yt.add_parser("upload", help="Resumable chunked upload of a video or Short (defaults to private)")
+    p_ytu.add_argument("file", help="Path to local video file (.mp4, .mov, etc.)")
+    p_ytu.add_argument("--title", required=True, help="Video title (max 100 chars)")
+    p_ytu.add_argument("--description", default="", help="Video description text")
+    p_ytu.add_argument("--description-file", default="", help="Read video description UTF-8 text from file")
+    p_ytu.add_argument("--tags", default="", help="Comma-separated tags")
+    p_ytu.add_argument("--category-id", default="22", help="YouTube category ID (default: 22 People & Blogs; 27 Education; 28 Science & Tech)")
+    p_ytu.add_argument("--language", default="", help="Optional default language code (e.g. en)")
+    p_ytu.add_argument("--privacy", choices=["private", "unlisted", "public"], default="private", help="Visibility status (default: private)")
+    p_ytu.add_argument("--publish-at", default="", help="Scheduled ISO-8601 UTC publish time (e.g. 2026-12-15T16:00:00Z; auto-sets privacy=private)")
+    p_ytu.add_argument("--made-for-kids", action="store_true", help="Mark selfDeclaredMadeForKids=true")
+    p_ytu.add_argument("--thumbnail", default="", help="Optional custom thumbnail image (.jpg/.png/.webp, <= 2 MB)")
+    p_ytu.add_argument("--playlist-id", default="", help="Optional playlist ID to insert uploaded video into")
+    p_ytu.add_argument("--chunk-mb", type=int, default=16, help="Upload chunk size in MiB (default: 16)")
+    p_ytu.add_argument("--mime-type", default="", help="Optional MIME type override")
+    p_ytu.set_defaults(func=cmd_youtube_upload)
+
+    p_ytup = s_yt.add_parser("update", help="Update title/description/tags/category/privacy/schedule/thumbnail (preserves untouched fields)")
+    p_ytup.add_argument("video", help="YouTube URL or 11-char video ID")
+    p_ytup.add_argument("--title", default=None)
+    p_ytup.add_argument("--description", default=None)
+    p_ytup.add_argument("--description-file", default="")
+    p_ytup.add_argument("--tags", default=None, help="Comma-separated replacement tags")
+    p_ytup.add_argument("--category-id", default=None)
+    p_ytup.add_argument("--privacy", choices=["private", "unlisted", "public"], default=None)
+    p_ytup.add_argument("--publish-at", default=None, help="Scheduled ISO-8601 UTC time (forces privacy=private)")
+    p_ytup.add_argument("--thumbnail", default="", help="Optional custom thumbnail (.jpg/.png/.webp, <= 2 MB)")
+    p_ytup.set_defaults(func=cmd_youtube_update)
+
+    p_ytt = s_yt.add_parser("thumbnail", help="Set/replace custom thumbnail for a video (.jpg/.png/.webp, <= 2 MB)")
+    p_ytt.add_argument("video", help="YouTube URL or 11-char video ID")
+    p_ytt.add_argument("image", help="Path to thumbnail image")
+    p_ytt.set_defaults(func=cmd_youtube_thumbnail)
+
+    p_ytp = s_yt.add_parser("playlists", help="List playlists owned by the connected channel")
+    p_ytp.add_argument("--max", type=int, default=25)
+    p_ytp.set_defaults(func=cmd_youtube_playlists)
+
+    p_ytcm = s_yt.add_parser("comments", help="List comment threads (and replies) on a video")
+    p_ytcm.add_argument("video", help="YouTube URL or 11-char video ID")
+    p_ytcm.add_argument("--max", type=int, default=25)
+    p_ytcm.add_argument("--order", choices=["time", "relevance"], default="time")
+    p_ytcm.set_defaults(func=cmd_youtube_comments)
+
+    p_ytcr = s_yt.add_parser("comment-reply", help="Reply to a top-level YouTube comment thread")
+    p_ytcr.add_argument("parent_id", help="Top-level comment ID from `youtube comments`")
+    p_ytcr.add_argument("text", help="Reply text")
+    p_ytcr.set_defaults(func=cmd_youtube_comment_reply)
+
+    p_ytan = s_yt.add_parser("analytics", help="Run a YouTube Analytics API v2 report for channel==MINE")
+    p_ytan.add_argument("--days", type=int, default=28, help="Lookback window in days if --start omitted (default: 28)")
+    p_ytan.add_argument("--start", default="", help="Start date YYYY-MM-DD")
+    p_ytan.add_argument("--end", default="", help="End date YYYY-MM-DD")
+    p_ytan.add_argument("--metrics", default="views,estimatedMinutesWatched,averageViewDuration,likes,subscribersGained")
+    p_ytan.add_argument("--dimensions", default="day", help="e.g. day, video, country, insightTrafficSourceType (empty for totals)")
+    p_ytan.add_argument("--video", default="", help="Optional video URL or ID filter")
+    p_ytan.add_argument("--sort", default="", help="Optional sort expression (e.g. -views)")
+    p_ytan.add_argument("--max", type=int, default=50)
+    p_ytan.set_defaults(func=cmd_youtube_analytics)
+
+    p_ytret = s_yt.add_parser("retention", help="Fetch 100-point audience retention curve for one of your videos")
+    p_ytret.add_argument("video", help="YouTube URL or 11-char video ID")
+    p_ytret.add_argument("--audience-type", choices=["ORGANIC", "AD_INSTREAM", "AD_INDISPLAY"], default="ORGANIC")
+    p_ytret.add_argument("--start", default="", help="Start date YYYY-MM-DD (default: 2010-01-01)")
+    p_ytret.add_argument("--end", default="", help="End date YYYY-MM-DD (default: today)")
+    p_ytret.set_defaults(func=cmd_youtube_retention)
+
+    p_ytcap = s_yt.add_parser("captions", help="List or download official caption tracks (.srt/.vtt) on your own channel video")
+    p_ytcap.add_argument("video", help="YouTube URL or 11-char video ID")
+    p_ytcap.add_argument("--download-lang", default="", help="Download best matching track for language code (e.g. en)")
+    p_ytcap.add_argument("--download-id", default="", help="Download specific caption track ID")
+    p_ytcap.add_argument("--tfmt", choices=["srt", "vtt", "sbv", "ttml"], default="srt")
+    p_ytcap.add_argument("--out", default="", help="Optional output file path")
+    p_ytcap.set_defaults(func=cmd_youtube_captions)
+
+    p_ytapi = s_yt.add_parser("api", help="Call any YouTube Data API v3 (or --analytics v2) endpoint directly")
+    p_ytapi.add_argument("method", choices=["GET", "POST", "PUT", "DELETE", "get", "post", "put", "delete"])
+    p_ytapi.add_argument("path", help="Relative endpoint path (e.g. captions, playlists, videos)")
+    p_ytapi.add_argument("--query", action="append", default=[], help="Query param key=value (repeatable)")
+    p_ytapi.add_argument("--body", default="", help="Optional JSON request body string")
+    p_ytapi.add_argument("--analytics", action="store_true", help="Target youtubeanalytics.googleapis.com/v2 instead of youtube/v3")
+    p_ytapi.set_defaults(func=cmd_youtube_api)
 
     # Google Flow Bridge
     p_flow = sub.add_parser("flow", help="Google Flow (flow.google.com) Chrome Bridge commands")

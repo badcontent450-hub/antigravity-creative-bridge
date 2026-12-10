@@ -1,8 +1,8 @@
 ---
 name: creative-studio-connector
-description: Unified connector between Antigravity and Storyblocks (Official MCP — LIVE, 19 tools), Freepik / Magnific (Official MCP https://mcp.magnific.com — LIVE, 326 tools), Frame.io V4 (Official Adobe MCP https://mcp.frame.io/v1/mcp — LIVE, 23 tools), Framekit / Digisell (Official MCP https://framekit.ai/mcp for app.digisell.io — LIVE, 130 tools), Sume CLI & API (https://api.sume.com — LIVE, 115 image/video/lipsync/upscale models with Drive-persisted key & automatic backup fallback), Seamlift (seamlift.com native Google Drive auto-version sync + public share link reader), Envato Elements (Official MCP + Guest Search), Google Flow / flow.google.com, Artlist / artlist.io, Motion Array / motionarray.com, and iStock / istockphoto.com (Chrome Extension v1.3.0 + Windows Tray Companion + web catalog search + Drive inbox; Getty MCP https://mcp.gettyimages.com/v1 if sales-gated API key supplied). Activate whenever the user asks to connect, search, license, download, upload, review, comment, upscale, build sites/decks/galleries, or generate images/videos using Storyblocks, Freepik, Magnific, Frame.io, Framekit, Digisell, Sume, Seamlift, Envato Elements, Artlist, Motion Array, iStock, Getty Images, or Google Flow.
+description: Unified connector between Antigravity and Storyblocks (Official MCP — LIVE, 19 tools), Freepik / Magnific (Official MCP https://mcp.magnific.com — LIVE, 326 tools), Frame.io V4 (Official Adobe MCP https://mcp.frame.io/v1/mcp — LIVE, 23 tools), Framekit / Digisell (Official MCP https://framekit.ai/mcp for app.digisell.io — LIVE, 130 tools), Sume CLI & API (https://api.sume.com — LIVE, 115 image/video/lipsync/upscale models with Drive-persisted key & automatic backup fallback), YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE with Drive _auth/youtube_oauth.json — uploads, thumbnails, updates, playlists, comments, captions, analytics & retention curves), Seamlift (seamlift.com native Google Drive auto-version sync + public share link reader), Envato Elements (Official MCP + Guest Search), Google Flow / flow.google.com, Artlist / artlist.io, Motion Array / motionarray.com, and iStock / istockphoto.com (Chrome Extension v1.3.0 + Windows Tray Companion + web catalog search + Drive inbox; Getty MCP https://mcp.gettyimages.com/v1 if sales-gated API key supplied). Activate whenever the user asks to connect, search, license, download, upload, review, comment, upscale, build sites/decks/galleries, analyze YouTube channel retention/analytics/captions, or generate images/videos using Storyblocks, Freepik, Magnific, Frame.io, Framekit, Digisell, Sume, YouTube, Seamlift, Envato Elements, Artlist, Motion Array, iStock, Getty Images, or Google Flow.
 ---
-# Antigravity Creative Studio Connector v1.8.0
+# Antigravity Creative Studio Connector v1.9.0
 
 Unified connector across all studio platforms:
 1. **Storyblocks — Official Remote MCP (LIVE, 19 tools)** (`https://mcp.storyblocks.com/mcp`, OAuth 2.1 PKCE + CIMD) — direct cloud-to-cloud 4K video, image, music, and SFX search & download.
@@ -11,8 +11,9 @@ Unified connector across all studio platforms:
 4. **Framekit / Digisell (`app.digisell.io` / `framekit.ai`) — Official Remote MCP (LIVE, 130 tools)** (`https://framekit.ai/mcp`, OAuth 2.1 PKCE + DCR) — video reviews, client galleries, websites, pitch decks/slides, blog posts, and digital store/Stripe.
 5. **Sume CLI (`sume` — LIVE, 115 models)** (`https://api.sume.com`, `https://github.com/sumelabs/cli`) — AI images (`gpt-image-2.6`, `nano-banana-2.1`/`pro`, `seedream-5.5`, `flux-3-image`, `ideogram-v4.5`, `topaz-upscale` 2K–8K), AI video (`gemini-omni-flash-1.2`, `kling-4-omni`, `seedance-2.5`, `veo-3.1`, `wan-3.0-prime`, `flux-3-video`, `topaz-video`, `mirelo-sfx-2.0`), lipsync (`sync-lipsync-3`, `heygen-avatar-6`, `omnihuman-2`), and captions (`veed-subtitles`). API key(s) persist privately in Drive `_auth/sume_auth.json` with primary → backup automatic fallback.
 6. **Seamlift (`seamlift.com` — Zero-PC Cloud Workflow)** — streaming Google Drive auto-version sync (`seamlift push`, `seamlift ls` in `Antigravity_Creative_Bridge/Seamlift_Sync`) + public share link reader (`seamlift read <share_url>` for metadata, timecoded comments, ranges, to-dos, vector drawings, optional video download & annotated frame rendering).
-7. **Envato Elements** — instant unauthenticated Guest Search (`https://mcp.envato.com/mcp`, 15 tools) + Chrome Extension download auto-sync.
-8. **Google Flow (`flow.google.com`), Artlist (`artlist.io`), Motion Array (`motionarray.com`) & iStock (`istockphoto.com`)** — Chrome Extension v1.3.0 Side Panel + Windows Tray Companion (`127.0.0.1:48921`) + public catalog discovery via web search. Motion Array has no official MCP/REST API (behind Cloudflare WAF — never bypass). iStock shares Getty Images MCP (`https://mcp.gettyimages.com/v1`) & API v3 (`https://api.gettyimages.com/v3`), which require a sales-gated API key + secret from a Getty Images account representative (no self-service DCR).
+7. **YouTube (`youtube.com` — Official Data API v3 & Analytics API v2, OAuth 2.0 PKCE)** — private Drive persistence (`_auth/youtube_oauth.json`), resumable uploads, thumbnails, metadata/schedule updates, playlists, comments/replies, captions (`.srt`/`.vtt`), analytics & 100-point retention curves (`youtube` / `yt`).
+8. **Envato Elements** — instant unauthenticated Guest Search (`https://mcp.envato.com/mcp`, 15 tools) + Chrome Extension download auto-sync.
+9. **Google Flow (`flow.google.com`), Artlist (`artlist.io`), Motion Array (`motionarray.com`) & iStock (`istockphoto.com`)** — Chrome Extension v1.3.0 Side Panel + Windows Tray Companion (`127.0.0.1:48921`) + public catalog discovery via web search. Motion Array has no official MCP/REST API (behind Cloudflare WAF — never bypass). iStock shares Getty Images MCP (`https://mcp.gettyimages.com/v1`) & API v3 (`https://api.gettyimages.com/v3`), which require a sales-gated API key + secret from a Getty Images account representative (no self-service DCR).
 
 ## Script Location
 
@@ -133,6 +134,36 @@ $CS seamlift read "https://seamlift.com/share/<id>" --open-only --no-points
 $CS seamlift read "https://seamlift.com/share/<id>" --download --out /tmp/creative_studio/seamlift
 $CS seamlift read "https://seamlift.com/share/<id>" --render-drawings --save-json /tmp/creative_studio/review.json
 $CS seamlift read "https://seamlift.com/share/<id>" --render-drawings --video /tmp/local_cut.mp4
+```
+
+---
+
+## 7b. YouTube Data API v3 & Analytics API v2 (`youtube` / `yt` — OAuth 2.0 PKCE)
+
+> **Persistence:** Credentials & refresh token persist privately in Google Drive (`Antigravity_Creative_Bridge/_auth/youtube_oauth.json`) with automatic refresh & cross-chat resync.
+> **Important limit for visual + audio video analysis:** Google's official YouTube Data API v3 does **not** provide a raw MP4 video/audio download endpoint (even for your own channel). Use this CLI for channel stats, video lists, metadata, comments, official caption tracks (`.srt`/`.vtt`), analytics & 100-point retention curves, thumbnails, and resumable uploads — and pass the video file via **Google Drive**, **Google Takeout ("Add to Drive")**, **Seamlift**, **Frame.io**, or **Framekit** to inspect actual video frames and audio natively (`view_file` + `ffmpeg`).
+
+```bash
+# One-time OAuth connect (Google Cloud Desktop app client_secret_*.json)
+$CS youtube auth start --client-secret-file /path/to/client_secret.json
+$CS youtube auth finish "http://127.0.0.1:18772/callback?code=...&state=..."
+$CS youtube status --verify
+
+# Channel inspection & analysis (~2 quota units for `videos`; 100 for `search`)
+$CS youtube channel
+$CS youtube videos --max 20
+$CS youtube video "https://www.youtube.com/watch?v=<id>"
+$CS youtube captions "<url_or_id>" --download-lang en --tfmt srt
+$CS youtube analytics --days 28 --dimensions day
+$CS youtube retention "<url_or_id>"
+$CS youtube comments "<url_or_id>" --max 50
+
+# Upload, update metadata, set thumbnail & reply to comments (defaults to privacy=private)
+$CS youtube upload /tmp/cut.mp4 --title "My Video" --description-file /tmp/desc.txt --tags "tag1,tag2" --thumbnail /tmp/thumb.jpg --privacy private
+$CS youtube update "<url_or_id>" --title "Updated Title" --thumbnail /tmp/thumb_v2.jpg
+$CS youtube thumbnail "<url_or_id>" /tmp/thumb_v2.jpg
+$CS youtube comment-reply "<parent_comment_id>" "Thanks for watching!"
+$CS youtube playlists
 ```
 
 ---
