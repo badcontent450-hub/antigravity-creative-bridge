@@ -215,8 +215,8 @@ $CS slack api pins.list --get --body '{"channel":"C01234567"}'
 $CS envato auth status
 $CS envato tools --filter stock
 $CS envato call get_credit_balance --args '{}'
-$CS envato call search --args '{"query":"glacier melting","item_type":"stock-video"}'
-$CS envato call download_stock_item --args '{"item_uuid":"<uuid>"}'
+$CS envato call search --args '{"term":"glacier melting","item_type":"stock-video","page_size":8}'
+$CS envato call download_stock_item --args '{"item_uuid":"<uuid>","project_name":"Project_Name"}'
 # Legacy unauthenticated guest search fallback:
 $CS envato guest-call search_stock_video --args '{"searchTerms":"glacier melting","perPage":8}'
 
