@@ -59,7 +59,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -91,6 +91,18 @@ FRAMEKIT_MCP_ENDPOINT = "https://framekit.ai/mcp"
 FRAMEKIT_PRM_URL = "https://framekit.ai/.well-known/oauth-protected-resource"
 FRAMEKIT_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18771/callback"
 FRAMEKIT_DEFAULT_SCOPES = "sites:read sites:write"
+
+CLOUDFLARE_MCP_ENDPOINT = "https://mcp.cloudflare.com/mcp"
+CLOUDFLARE_PRM_URL = "https://mcp.cloudflare.com/.well-known/oauth-protected-resource/mcp"
+CLOUDFLARE_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18773/callback"
+CLOUDFLARE_DEFAULT_SCOPES = (
+    "offline_access user:read account:read account-settings.read account-settings.write "
+    "workers-scripts.read workers-scripts.write workers-scripts.edit workers-scripts.admin "
+    "workers-ci.read workers-ci.write workers-routes.read workers-routes.write "
+    "workers-kv-storage.read workers-kv-storage.write workers-r2.read workers-r2.write "
+    "workers-observability.read page.read page.write d1.read d1.write "
+    "dns.read dns.write zone.read zone.write secrets-store.read secrets-store.write"
+)
 
 SUME_API_BASE_URL = "https://api.sume.com"
 SUME_INSTALL_URL = "https://raw.githubusercontent.com/sumelabs/cli/main/install.sh"
@@ -1076,6 +1088,16 @@ FRAMEKIT_PROVIDER = OAuthMCPProvider(
     force_scopes=True,
 )
 
+CLOUDFLARE_PROVIDER = OAuthMCPProvider(
+    name="cloudflare",
+    mcp_endpoint=CLOUDFLARE_MCP_ENDPOINT,
+    prm_url=CLOUDFLARE_PRM_URL,
+    default_redirect_uri=CLOUDFLARE_DEFAULT_REDIRECT_URI,
+    default_scopes=CLOUDFLARE_DEFAULT_SCOPES,
+    use_cimd=False,
+    force_scopes=True,
+)
+
 
 # ---------------------------------------------------------------------------
 # Search URL Builders (for Chrome Browser Companion)
@@ -1597,6 +1619,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     fp_status = _safe_provider_status(FREEPIK_PROVIDER, verify=args.verify)
     fio_status = _safe_provider_status(FRAMEIO_PROVIDER, verify=args.verify)
     fk_status = _safe_provider_status(FRAMEKIT_PROVIDER, verify=args.verify)
+    cf_status = _safe_provider_status(CLOUDFLARE_PROVIDER, verify=args.verify)
     sume_status = _get_sume_status(verify=args.verify)
     yt_status = _safe_youtube_status(verify=args.verify)
     slack_status = _safe_slack_status(verify=args.verify)
@@ -1609,6 +1632,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "freepik_mcp": fp_status,
         "frameio_mcp": fio_status,
         "framekit_digisell_mcp": fk_status,
+        "cloudflare_mcp": cf_status,
         "sume_cli": sume_status,
         "youtube_oauth": yt_status,
         "slack": slack_status,
@@ -4684,6 +4708,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_mcp_provider_subparser(sub, "frameio", FRAMEIO_PROVIDER, "inbox_frameio", with_guest=False, aliases=["frame"])
     add_mcp_provider_subparser(sub, "framekit", FRAMEKIT_PROVIDER, "inbox_framekit", with_guest=False, aliases=["digisell"])
     add_mcp_provider_subparser(sub, "envato", ENVATO_PROVIDER, "inbox_envato", with_guest=True)
+    add_mcp_provider_subparser(sub, "cloudflare", CLOUDFLARE_PROVIDER, "inbox_other", with_guest=False, aliases=["cf"])
 
     # Sume CLI (115 live AI image/video/lipsync models + Drive key persistence & fallback)
     p_sume = sub.add_parser("sume", help="Sume CLI & API (https://api.sume.com) with Drive persistence and primary->backup fallback")
