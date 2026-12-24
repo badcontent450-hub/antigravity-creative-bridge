@@ -1,8 +1,8 @@
 ---
 name: creative-studio-connector
-description: Unified connector between Antigravity and Storyblocks (Official MCP — LIVE, 19 tools), Freepik / Magnific (Official MCP https://mcp.magnific.com — LIVE, 326 tools), Frame.io V4 (Official Adobe MCP https://mcp.frame.io/v1/mcp — LIVE, 23 tools), Framekit / Digisell (Official MCP https://framekit.ai/mcp for app.digisell.io — LIVE, 130 tools), Envato Elements (Official MCP https://app.envato.com/api/public/v1/mcp — LIVE, 80 tools for stock search/licensing/download + AI image/video/music/voice/SFX/shortcuts/workspaces), Cloudflare (Official API MCP https://mcp.cloudflare.com/mcp — LIVE, full Workers/Pages/Secrets/Builds/DNS/D1/R2/KV management with Drive _auth/cloudflare_oauth.json), Sume CLI & API (https://api.sume.com — LIVE, 115+ image/video/lipsync/upscale models with Drive-persisted key & automatic backup fallback), YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE with Drive _auth/youtube_oauth.json — uploads, thumbnails, updates, playlists, comments, captions, analytics & retention curves), Slack (Official Web API & remote MCP https://mcp.slack.com/mcp, multi-workspace xoxp-/xoxb- tokens in Drive _auth/slack_auth.json — channels, history, threads, search, send, reactions, file download & v2 upload), Seamlift (seamlift.com native Google Drive auto-version sync + public share link reader), Google Flow / flow.google.com, Artlist / artlist.io, Motion Array / motionarray.com, and iStock / istockphoto.com (Chrome Extension v1.3.0 + Windows Tray Companion + web catalog search + Drive inbox; Getty MCP https://mcp.gettyimages.com/v1 if sales-gated API key supplied). Activate whenever the user asks to connect, search, license, download, upload, deploy Workers/Pages, set Cloudflare secrets, review, comment, message Slack, upscale, build sites/decks/galleries, analyze YouTube channel retention/analytics/captions, or generate images/videos using Cloudflare, Storyblocks, Freepik, Magnific, Frame.io, Framekit, Digisell, Envato Elements, Sume, YouTube, Slack, Seamlift, Artlist, Motion Array, iStock, Getty Images, or Google Flow.
+description: Unified connector between Antigravity and Storyblocks (Official MCP — LIVE, 19 tools), Freepik / Magnific (Official MCP https://mcp.magnific.com — LIVE, 326 tools), Frame.io V4 (Official Adobe MCP https://mcp.frame.io/v1/mcp — LIVE, 23 tools), Framekit / Digisell (Official MCP https://framekit.ai/mcp for app.digisell.io — LIVE, 130 tools), Envato Elements (Official MCP https://app.envato.com/api/public/v1/mcp — LIVE, 80 tools for stock search/licensing/download + AI image/video/music/voice/SFX/shortcuts/workspaces), Cloudflare (Official API MCP https://mcp.cloudflare.com/mcp — LIVE, full Workers/Pages/Secrets/Builds/DNS/D1/R2/KV management with Drive _auth/cloudflare_oauth.json), Google Colab (Official Hosted MCP https://colaboratory.googleapis.com/mcp — LIVE Pro+, 10 tools for H100/G4/A100/L4/T4 GPU, TPU v5e-1/v6e-1 & CPU runtimes, stateful Jupyter sessions, execute_code & direct file transfer with Drive _auth/colab_oauth.json), Sume CLI & API (https://api.sume.com — LIVE, 115+ image/video/lipsync/upscale models with Drive-persisted key & automatic backup fallback), YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE with Drive _auth/youtube_oauth.json — uploads, thumbnails, updates, playlists, comments, captions, analytics & retention curves), Slack (Official Web API & remote MCP https://mcp.slack.com/mcp, multi-workspace xoxp-/xoxb- tokens in Drive _auth/slack_auth.json — channels, history, threads, search, send, reactions, file download & v2 upload), Seamlift (seamlift.com native Google Drive auto-version sync + public share link reader), Google Flow / flow.google.com, Artlist / artlist.io, Motion Array / motionarray.com, and iStock / istockphoto.com (Chrome Extension v1.3.0 + Windows Tray Companion + web catalog search + Drive inbox; Getty MCP https://mcp.gettyimages.com/v1 if sales-gated API key supplied). Activate whenever the user asks to connect, search, license, download, upload, run GPU/TPU code on Google Colab, deploy Workers/Pages, set Cloudflare secrets, review, comment, message Slack, upscale, build sites/decks/galleries, analyze YouTube channel retention/analytics/captions, or generate images/videos using Google Colab, Cloudflare, Storyblocks, Freepik, Magnific, Frame.io, Framekit, Digisell, Envato Elements, Sume, YouTube, Slack, Seamlift, Artlist, Motion Array, iStock, Getty Images, or Google Flow.
 ---
-# Antigravity Creative Studio Connector v1.11.0
+# Antigravity Creative Studio Connector v1.12.0
 
 Unified connector across all studio platforms:
 1. **Storyblocks — Official Remote MCP (LIVE, 19 tools)** (`https://mcp.storyblocks.com/mcp`, OAuth 2.1 PKCE + CIMD) — direct cloud-to-cloud 4K video, image, music, and SFX search & download.
@@ -10,12 +10,13 @@ Unified connector across all studio platforms:
 3. **Frame.io V4 — Official Remote MCP (LIVE, 23 tools)** (`https://mcp.frame.io/v1/mcp`, OAuth 2.1 PKCE + DCR via Adobe IMS) — projects, folders, direct media links, uploads, version stacks, timecoded comments, review shares, metadata, and audit logs.
 4. **Framekit / Digisell (`app.digisell.io` / `framekit.ai`) — Official Remote MCP (LIVE, 130 tools)** (`https://framekit.ai/mcp`, OAuth 2.1 PKCE + DCR) — video reviews, client galleries, websites, pitch decks/slides, blog posts, and digital store/Stripe.
 5. **Cloudflare — Official API Remote MCP (LIVE, `cloudflare` / `cf`)** (`https://mcp.cloudflare.com/mcp`, OAuth 2.1 PKCE + DCR, persisted in Drive `_auth/cloudflare_oauth.json`) — full Cloudflare API (`execute`, `search`, `docs`, `whoami`, `workers_diagram`, `d1_studio`, `dns_records`) for Workers, Static Assets, Secrets, Builds, Pages, R2, KV, D1, and DNS.
-6. **Sume CLI (`sume` — LIVE, 115 models)** (`https://api.sume.com`, `https://github.com/sumelabs/cli`) — AI images (`gpt-image-2.6`, `nano-banana-2.1`/`pro`, `seedream-5.5`, `flux-3-image`, `ideogram-v4.5`, `topaz-upscale` 2K–8K), AI video (`gemini-omni-flash-1.2`, `kling-4-omni`, `seedance-2.5`, `veo-3.1`, `wan-3.0-prime`, `flux-3-video`, `topaz-video`, `mirelo-sfx-2.0`), lipsync (`sync-lipsync-3`, `heygen-avatar-6`, `omnihuman-2`), and captions (`veed-subtitles`). API key(s) persist privately in Drive `_auth/sume_auth.json` with primary → backup automatic fallback.
-7. **Seamlift (`seamlift.com` — Zero-PC Cloud Workflow)** — streaming Google Drive auto-version sync (`seamlift push`, `seamlift ls` in `Antigravity_Creative_Bridge/Seamlift_Sync`) + public share link reader (`seamlift read <share_url>` for metadata, timecoded comments, ranges, to-dos, vector drawings, optional video download & annotated frame rendering).
-8. **YouTube (`youtube.com` — Official Data API v3 & Analytics API v2, OAuth 2.0 PKCE)** — private Drive persistence (`_auth/youtube_oauth.json`), resumable uploads, thumbnails, metadata/schedule updates, playlists, comments/replies, captions (`.srt`/`.vtt`), analytics & 100-point retention curves (`youtube` / `yt`).
-9. **Slack (`slack.com` — Official Web API & Remote MCP `https://mcp.slack.com/mcp`)** — multi-workspace official `xoxp-` / `xoxb-` tokens persisted privately in Drive `_auth/slack_auth.json` (rejects browser cookies `xoxc-` / `xoxd-`): channels, history, threads (incl. permalinks), search, send, reactions, users, streaming file download & v2 upload (`getUploadURLExternal`).
-10. **Envato Elements — Official Remote MCP (LIVE, 80 tools)** (`https://app.envato.com/api/public/v1/mcp`, OAuth 2.1 PKCE + DCR, persisted in Drive `_auth/envato_oauth.json`) — direct stock search, licensing & download (`download_stock_item`, `get_license_certificate`), AI image/video/music/voice/SFX generation, 19 creative shortcuts, Workspaces & credit checks *(plus legacy unauthenticated Guest Search `guest-call` at `https://mcp.envato.com/mcp`)*.
-11. **Google Flow (`flow.google.com`), Artlist (`artlist.io`), Motion Array (`motionarray.com`) & iStock (`istockphoto.com`)** — Chrome Extension v1.3.0 Side Panel + Windows Tray Companion (`127.0.0.1:48921`) + public catalog discovery via web search. Motion Array has no official MCP/REST API (behind Cloudflare WAF — never bypass). iStock shares Getty Images MCP (`https://mcp.gettyimages.com/v1`) & API v3 (`https://api.gettyimages.com/v3`), which require a sales-gated API key + secret from a Getty Images account representative (no self-service DCR).
+6. **Google Colab — Official Hosted MCP (LIVE Pro+, `colab`, 10 tools)** (`https://colaboratory.googleapis.com/mcp`, OAuth 2.0 PKCE persisted in Drive `_auth/colab_oauth.json`, quota project `drive-to-vimeo`, `google-colab-cli`) — provision & manage H100 / G4 (RTX Pro 6000) / A100 / L4 / T4 GPU, TPU v6e-1 / v5e-1, and CPU runtimes, stateful Jupyter sessions, `execute_code` with automatic timeout reattach, and direct chunked runtime file upload/download.
+7. **Sume CLI (`sume` — LIVE, 115 models)** (`https://api.sume.com`, `https://github.com/sumelabs/cli`) — AI images (`gpt-image-2.6`, `nano-banana-2.1`/`pro`, `seedream-5.5`, `flux-3-image`, `ideogram-v4.5`, `topaz-upscale` 2K–8K), AI video (`gemini-omni-flash-1.2`, `kling-4-omni`, `seedance-2.5`, `veo-3.1`, `wan-3.0-prime`, `flux-3-video`, `topaz-video`, `mirelo-sfx-2.0`), lipsync (`sync-lipsync-3`, `heygen-avatar-6`, `omnihuman-2`), and captions (`veed-subtitles`). API key(s) persist privately in Drive `_auth/sume_auth.json` with primary → backup automatic fallback.
+8. **Seamlift (`seamlift.com` — Zero-PC Cloud Workflow)** — streaming Google Drive auto-version sync (`seamlift push`, `seamlift ls` in `Antigravity_Creative_Bridge/Seamlift_Sync`) + public share link reader (`seamlift read <share_url>` for metadata, timecoded comments, ranges, to-dos, vector drawings, optional video download & annotated frame rendering).
+9. **YouTube (`youtube.com` — Official Data API v3 & Analytics API v2, OAuth 2.0 PKCE)** — private Drive persistence (`_auth/youtube_oauth.json`), resumable uploads, thumbnails, metadata/schedule updates, playlists, comments/replies, captions (`.srt`/`.vtt`), analytics & 100-point retention curves (`youtube` / `yt`).
+10. **Slack (`slack.com` — Official Web API & Remote MCP `https://mcp.slack.com/mcp`)** — multi-workspace official `xoxp-` / `xoxb-` tokens persisted privately in Drive `_auth/slack_auth.json` (rejects browser cookies `xoxc-` / `xoxd-`): channels, history, threads (incl. permalinks), search, send, reactions, users, streaming file download & v2 upload (`getUploadURLExternal`).
+11. **Envato Elements — Official Remote MCP (LIVE, 80 tools)** (`https://app.envato.com/api/public/v1/mcp`, OAuth 2.1 PKCE + DCR, persisted in Drive `_auth/envato_oauth.json`) — direct stock search, licensing & download (`download_stock_item`, `get_license_certificate`), AI image/video/music/voice/SFX generation, 19 creative shortcuts, Workspaces & credit checks *(plus legacy unauthenticated Guest Search `guest-call` at `https://mcp.envato.com/mcp`)*.
+12. **Google Flow (`flow.google.com`), Artlist (`artlist.io`), Motion Array (`motionarray.com`) & iStock (`istockphoto.com`)** — Chrome Extension v1.3.0 Side Panel + Windows Tray Companion (`127.0.0.1:48921`) + public catalog discovery via web search. Motion Array has no official MCP/REST API (behind Cloudflare WAF — never bypass). iStock shares Getty Images MCP (`https://mcp.gettyimages.com/v1`) & API v3 (`https://api.gettyimages.com/v3`), which require a sales-gated API key + secret from a Getty Images account representative (no self-service DCR).
 
 ## Script Location
 
@@ -241,6 +242,41 @@ $CS cloudflare tools
 $CS cloudflare call whoami --args '{}'
 $CS cloudflare call search --args '{"code":"async () => Object.keys(spec.paths).filter(p => p.includes(\"workers/scripts\")).slice(0, 20)"}'
 $CS cloudflare call execute --args '{"account_id":"958d543bd856965c15a6ce27eb70995e","code":"async () => (await cloudflare.request({method:\"GET\",path:\"/accounts/958d543bd856965c15a6ce27eb70995e/workers/scripts\"})).result"}'
+```
+
+---
+
+## 11. Google Colab Official Hosted MCP (`colab` — LIVE Pro+, 10 Tools)
+
+Sessions persist privately in Drive (`_auth/colab_oauth.json`) with automatic refresh, `x-goog-user-project: drive-to-vimeo` (`colaboratory.googleapis.com` enabled), and automatic `~/.config/colab-cli/token.json` mirroring (`https://colaboratory.googleapis.com/mcp`).
+
+> **Pro+ Account (`badcontent450@gmail.com`):** Eligible for all 11 runtime specs — GPUs (`H100`, `G4` RTX Pro 6000 96GB, `A100` Standard/High-RAM, `L4`, `T4` Standard/High-RAM), TPUs (`V6E1`, `V5E1`), and CPUs (`Standard`, `High-RAM`). Always check `list_runtimes` to reuse an existing runtime first, keep individual `execute_code` cells under 300s, use `colab upload` / `colab download` for binary files instead of base64 in tool calls, and `delete_runtime` when done to avoid wasting Pro+ compute units.
+
+```bash
+# Check status, auto-install google-colab-cli on fresh VMs, & inspect tools
+$CS colab ensure
+$CS colab auth status --verify
+$CS colab tools
+
+# Inspect subscription, eligible GPUs/TPUs, and active runtimes
+$CS colab call get_subscription --args '{}'
+$CS colab call list_runtime_specs --args '{}'
+$CS colab call list_runtimes --args '{}'
+
+# Provision a GPU runtime (e.g. T4, L4, A100, G4, H100) or TPU (V5E1, V6E1)
+$CS colab call create_runtime --args '{"runtime":{"runtimeSpec":{"variant":"VARIANT_GPU","accelerator":"L4","shape":"SHAPE_STANDARD"}}}'
+
+# Open a stateful Jupyter session & run Python code (auto-reattaches on timeout)
+$CS colab call create_session --args '{"parent":"runtimes/<runtime_id>"}'
+$CS colab run "runtimes/<runtime_id>/sessions/<session_id>" --code "import torch; print(torch.cuda.get_device_name(0))"
+
+# Transfer large files directly to/from the Colab runtime via Jupyter proxy
+$CS colab upload "runtimes/<runtime_id>" /tmp/input.mp4 content/input.mp4
+$CS colab download "runtimes/<runtime_id>" content/output.mp4 --out /tmp/output.mp4
+
+# Clean up session or terminate runtime when finished
+$CS colab call delete_session --args '{"name":"runtimes/<runtime_id>/sessions/<session_id>"}'
+$CS colab call delete_runtime --args '{"name":"runtimes/<runtime_id>"}'
 ```
 
 ---

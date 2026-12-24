@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.10.0)
+Antigravity Creative Studio Connector CLI (v1.12.0)
 ====================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
@@ -17,18 +17,22 @@ Unified studio connector for Antigravity:
 4. Framekit / Digisell Official MCP (https://framekit.ai/mcp — app.digisell.io)
    - Full OAuth 2.1 PKCE (S256) + Dynamic Client Registration + refresh_token
    - 130 official tools: video reviews, client galleries, websites, pitch decks, and digital store
-5. Sume CLI & API (https://api.sume.com — https://github.com/sumelabs/cli)
+5. Cloudflare Official API MCP (https://mcp.cloudflare.com/mcp + Drive _auth/cloudflare_oauth.json)
+   - Full Workers, Static Assets, Secrets, Builds, Pages, D1, R2, KV, and DNS management
+6. Google Colab Official Hosted MCP (https://colaboratory.googleapis.com/mcp + Drive _auth/colab_oauth.json)
+   - 10 official tools: CPU/GPU (T4/L4/A100/G4/H100)/TPU (v5e-1/v6e-1) runtimes, stateful Jupyter sessions, execute_code & direct file transfer
+7. Sume CLI & API (https://api.sume.com — https://github.com/sumelabs/cli)
    - Persistent API key(s) stored privately in Drive _auth/sume_auth.json (primary + optional backup fallback)
    - 115 live AI image, video, lipsync, upscale, SFX & caption models
-6. Seamlift (https://seamlift.com/) Zero-PC Drive Sync & Public Share Reader
+8. Seamlift (https://seamlift.com/) Zero-PC Drive Sync & Public Share Reader
    - Push/list cuts straight in Antigravity_Creative_Bridge/Seamlift_Sync (streaming upload, 0 MB on PC)
    - Read public share link metadata, timecoded comments, ranges, to-dos, drawings & optional video download
-7. YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE + Drive _auth/youtube_oauth.json)
+9. YouTube Data API v3 & Analytics API v2 (OAuth 2.0 PKCE + Drive _auth/youtube_oauth.json)
    - Resumable upload (videos/Shorts), thumbnails, metadata/schedule updates, playlists, comments & analytics
-8. Slack Web API & Official Remote MCP (https://mcp.slack.com/mcp + Drive _auth/slack_auth.json)
+10. Slack Web API & Official Remote MCP (https://mcp.slack.com/mcp + Drive _auth/slack_auth.json)
    - Official xoxp-/xoxb- tokens (multi-workspace, zero browser cookies): channels, history, threads, search, send, files download/upload
-9. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp) + Guest Search
-10. Google Flow, Artlist, Motion Array & iStock (istockphoto.com) Browser Companion Bridge
+11. Envato Elements Official MCP (https://app.envato.com/api/public/v1/mcp) + Guest Search
+12. Google Flow, Artlist, Motion Array & iStock (istockphoto.com) Browser Companion Bridge
 """
 
 from __future__ import annotations
@@ -59,7 +63,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -135,6 +139,27 @@ SLACK_API_BASE = "https://slack.com/api"
 SLACK_MCP_ENDPOINT = "https://mcp.slack.com/mcp"
 SLACK_LOCAL_AUTH_PATH = Path.home() / ".config" / "antigravity-creative-studio" / "slack_auth.json"
 SLACK_DRIVE_AUTH_NAME = "slack_auth.json"
+
+COLAB_MCP_ENDPOINT = "https://colaboratory.googleapis.com/mcp"
+COLAB_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/auth"
+COLAB_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+COLAB_REMOTE_REDIRECT_URI = "https://sdk.cloud.google.com/applicationdefaultauthcode.html"
+COLAB_DEFAULT_SCOPES = " ".join(
+    [
+        "openid",
+        "https://www.googleapis.com/auth/userinfo.profile",
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/colaboratory",
+        "https://www.googleapis.com/auth/drive.file",
+    ]
+)
+COLAB_LOCAL_AUTH_PATH = Path.home() / ".config" / "antigravity-creative-studio" / "colab_oauth.json"
+COLAB_LOCAL_PENDING_PATH = Path.home() / ".config" / "antigravity-creative-studio" / "colab_pending_auth.json"
+COLAB_CLI_TOKEN_PATH = Path.home() / ".config" / "colab-cli" / "token.json"
+COLAB_DRIVE_AUTH_NAME = "colab_oauth.json"
+COLAB_DRIVE_PENDING_NAME = "colab_pending_auth.json"
+COLAB_DEFAULT_QUOTA_PROJECT = "drive-to-vimeo"
 
 # Local secure config directory
 CONFIG_DIR = Path.home() / ".config" / "antigravity-creative-studio"
@@ -1620,6 +1645,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     fio_status = _safe_provider_status(FRAMEIO_PROVIDER, verify=args.verify)
     fk_status = _safe_provider_status(FRAMEKIT_PROVIDER, verify=args.verify)
     cf_status = _safe_provider_status(CLOUDFLARE_PROVIDER, verify=args.verify)
+    colab_status = _safe_colab_status(verify=args.verify)
     sume_status = _get_sume_status(verify=args.verify)
     yt_status = _safe_youtube_status(verify=args.verify)
     slack_status = _safe_slack_status(verify=args.verify)
@@ -1633,6 +1659,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "frameio_mcp": fio_status,
         "framekit_digisell_mcp": fk_status,
         "cloudflare_mcp": cf_status,
+        "colab_mcp": colab_status,
         "sume_cli": sume_status,
         "youtube_oauth": yt_status,
         "slack": slack_status,
@@ -4693,8 +4720,681 @@ def add_mcp_provider_subparser(
         p_gc.set_defaults(func=lambda a: _handle_provider_call(StreamableMCPClient(ENVATO_GUEST_MCP_ENDPOINT, None), a.tool_name, a.args, a.args_file, a.timeout))
 
 
+# ---------------------------------------------------------------------------
+# Google Colab Official Hosted MCP (https://colaboratory.googleapis.com/mcp)
+# ---------------------------------------------------------------------------
+
+def _colab_load_auth(force_drive: bool = False) -> Optional[Dict[str, Any]]:
+    local_doc = None if force_drive else read_json_if_exists(COLAB_LOCAL_AUTH_PATH)
+    drive_doc = drive_read_json(DRIVE_FOLDERS["auth"], COLAB_DRIVE_AUTH_NAME)
+    if local_doc and drive_doc:
+        l_ts = parse_iso_utc(local_doc.get("updated_at", "")) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+        d_ts = parse_iso_utc(drive_doc.get("updated_at", "")) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+        if d_ts >= l_ts:
+            write_secure_json(COLAB_LOCAL_AUTH_PATH, drive_doc)
+            return drive_doc
+        return local_doc
+    if drive_doc:
+        write_secure_json(COLAB_LOCAL_AUTH_PATH, drive_doc)
+        return drive_doc
+    return local_doc
+
+
+def _colab_sync_cli_token(doc: Dict[str, Any]) -> None:
+    """Mirror Drive-persisted OAuth token into ~/.config/colab-cli/token.json so `colab` CLI also works seamlessly."""
+    try:
+        rt = str(doc.get("refresh_token") or "").strip()
+        cid = str(doc.get("client_id") or "").strip()
+        if not rt or not cid:
+            return
+        COLAB_CLI_TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+        scopes_list = [s for s in str(doc.get("scopes") or COLAB_DEFAULT_SCOPES).split() if s]
+        cli_doc = {
+            "token": doc.get("access_token") or "",
+            "refresh_token": rt,
+            "token_uri": COLAB_TOKEN_ENDPOINT,
+            "client_id": cid,
+            "client_secret": doc.get("client_secret") or "",
+            "scopes": scopes_list,
+            "universe_domain": "googleapis.com",
+            "account": doc.get("email") or "",
+            "expiry": doc.get("expires_at") or "",
+        }
+        tmp = COLAB_CLI_TOKEN_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cli_doc, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:
+            pass
+        tmp.replace(COLAB_CLI_TOKEN_PATH)
+    except Exception:
+        pass
+
+
+def _colab_save_auth(doc: Dict[str, Any], sync_drive: bool = True) -> None:
+    doc["updated_at"] = utc_now_iso()
+    write_secure_json(COLAB_LOCAL_AUTH_PATH, doc)
+    _colab_sync_cli_token(doc)
+    if sync_drive:
+        drive_upsert_json(DRIVE_FOLDERS["auth"], COLAB_DRIVE_AUTH_NAME, doc)
+
+
+def _colab_load_pending() -> Optional[Dict[str, Any]]:
+    local_doc = read_json_if_exists(COLAB_LOCAL_PENDING_PATH)
+    if local_doc:
+        return local_doc
+    drive_doc = drive_read_json(DRIVE_FOLDERS["auth"], COLAB_DRIVE_PENDING_NAME)
+    if drive_doc:
+        write_secure_json(COLAB_LOCAL_PENDING_PATH, drive_doc)
+        return drive_doc
+    return None
+
+
+def _colab_save_pending(doc: Dict[str, Any]) -> None:
+    doc["updated_at"] = utc_now_iso()
+    write_secure_json(COLAB_LOCAL_PENDING_PATH, doc)
+    drive_upsert_json(DRIVE_FOLDERS["auth"], COLAB_DRIVE_PENDING_NAME, doc)
+
+
+def _colab_clear_pending() -> None:
+    if COLAB_LOCAL_PENDING_PATH.exists():
+        COLAB_LOCAL_PENDING_PATH.unlink()
+    drive_trash_named(DRIVE_FOLDERS["auth"], COLAB_DRIVE_PENDING_NAME)
+
+
+def _colab_ensure_cli_installed() -> Dict[str, Any]:
+    colab_bin = shutil.which("colab")
+    if not colab_bin:
+        proc = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", "google-colab-cli"],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"Failed to install google-colab-cli: {(proc.stderr or proc.stdout).strip()[:400]}")
+        colab_bin = shutil.which("colab") or str(Path(sys.executable).parent / "colab")
+    return {"installed": True, "binary": colab_bin}
+
+
+def _colab_load_client_config(client_secret_file: str = "") -> Dict[str, str]:
+    raw_cfg: Optional[Dict[str, Any]] = None
+    source = "bundled_google_colab_cli"
+    if client_secret_file:
+        p = Path(client_secret_file).expanduser()
+        if not p.is_file():
+            raise RuntimeError(f"Client secret file not found: {p}")
+        raw_cfg = json.loads(p.read_text(encoding="utf-8-sig"))
+        source = str(p)
+    else:
+        try:
+            import importlib.resources as ilr
+
+            cfg_res = ilr.files("colab_cli").joinpath("oauth_config.json")
+            if cfg_res.is_file():
+                raw_cfg = json.loads(cfg_res.read_text(encoding="utf-8"))
+        except Exception:
+            _colab_ensure_cli_installed()
+            import importlib.resources as ilr
+
+            cfg_res = ilr.files("colab_cli").joinpath("oauth_config.json")
+            if cfg_res.is_file():
+                raw_cfg = json.loads(cfg_res.read_text(encoding="utf-8"))
+    if not isinstance(raw_cfg, dict):
+        raise RuntimeError("Could not load Google Colab OAuth client config (install google-colab-cli or pass --client-secret-file).")
+    inner = raw_cfg.get("installed") or raw_cfg.get("web") or raw_cfg
+    cid = str(inner.get("client_id") or "").strip()
+    csec = str(inner.get("client_secret") or "").strip()
+    if not cid:
+        raise RuntimeError(f"Invalid OAuth client config from {source}: missing client_id")
+    return {
+        "client_id": cid,
+        "client_secret": csec,
+        "project_id": str(inner.get("project_id") or "").strip(),
+        "source": source,
+    }
+
+
+def _colab_refresh_token(doc: Dict[str, Any]) -> Dict[str, Any]:
+    rt = str(doc.get("refresh_token") or "").strip()
+    cid = str(doc.get("client_id") or "").strip()
+    csec = str(doc.get("client_secret") or "").strip()
+    if not rt or not cid:
+        raise RuntimeError("Colab OAuth session missing refresh_token or client_id — run `colab auth start`.")
+    form: Dict[str, str] = {
+        "grant_type": "refresh_token",
+        "refresh_token": rt,
+        "client_id": cid,
+    }
+    if csec:
+        form["client_secret"] = csec
+    status, _, data = http_json(COLAB_TOKEN_ENDPOINT, method="POST", form_body=form, timeout=30.0)
+    if status != 200 or not isinstance(data, dict) or not data.get("access_token"):
+        raise RuntimeError(f"Colab OAuth refresh failed ({status}): {data}")
+    expires_in = int(data.get("expires_in") or 3600)
+    doc["access_token"] = data["access_token"]
+    if data.get("refresh_token"):
+        doc["refresh_token"] = data["refresh_token"]
+    if data.get("scope"):
+        doc["scopes"] = data["scope"]
+    doc["expires_at"] = (utc_now() + datetime.timedelta(seconds=max(60, expires_in - 60))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _colab_save_auth(doc, sync_drive=True)
+    return doc
+
+
+def _colab_get_valid_auth(force_refresh: bool = False) -> Dict[str, Any]:
+    doc = _colab_load_auth()
+    if not doc or not (doc.get("access_token") or doc.get("refresh_token")):
+        raise RuntimeError("Google Colab MCP is not connected yet. Run `colab auth start` first.")
+    exp = parse_iso_utc(doc.get("expires_at", ""))
+    needs_refresh = force_refresh or not doc.get("access_token") or not exp or exp <= (utc_now() + datetime.timedelta(seconds=120))
+    if needs_refresh and doc.get("refresh_token"):
+        doc = _colab_refresh_token(doc)
+    return doc
+
+
+def _colab_discover_quota_project(access_token: str, preferred: str = "") -> Tuple[str, List[str]]:
+    headers = {"Authorization": f"Bearer {access_token}"}
+    status, _, data = http_json(
+        "https://cloudresourcemanager.googleapis.com/v1/projects?filter=lifecycleState:ACTIVE",
+        method="GET",
+        headers=headers,
+        timeout=25.0,
+    )
+    projects: List[str] = []
+    if status == 200 and isinstance(data, dict):
+        for p in data.get("projects") or []:
+            pid = str(p.get("projectId") or "").strip()
+            if pid:
+                projects.append(pid)
+    if preferred:
+        return preferred, projects
+    if COLAB_DEFAULT_QUOTA_PROJECT in projects:
+        return COLAB_DEFAULT_QUOTA_PROJECT, projects
+    if projects:
+        return projects[0], projects
+    return COLAB_DEFAULT_QUOTA_PROJECT, projects
+
+
+def _colab_enable_api_on_project(access_token: str, project_id: str) -> Dict[str, Any]:
+    if not project_id:
+        return {"enabled": False, "reason": "no_project_id"}
+    headers = {"Authorization": f"Bearer {access_token}"}
+    check_url = f"https://serviceusage.googleapis.com/v1/projects/{urllib.parse.quote(project_id)}/services/colaboratory.googleapis.com"
+    st, _, info = http_json(check_url, method="GET", headers=headers, timeout=25.0)
+    if st == 200 and isinstance(info, dict) and info.get("state") == "ENABLED":
+        return {"enabled": True, "project": project_id, "already_enabled": True}
+
+    en_url = f"{check_url}:enable"
+    st2, _, resp = http_json(en_url, method="POST", headers=headers, json_body={}, timeout=45.0)
+    if st2 == 200 and isinstance(resp, dict):
+        op_name = str(resp.get("name") or "").strip()
+        if op_name and not resp.get("done"):
+            for _ in range(10):
+                time.sleep(2.0)
+                st3, _, op = http_json(f"https://serviceusage.googleapis.com/v1/{op_name}", method="GET", headers=headers, timeout=20.0)
+                if st3 == 200 and isinstance(op, dict) and op.get("done"):
+                    return {"enabled": not bool(op.get("error")), "project": project_id, "operation": op_name, "error": op.get("error")}
+        return {"enabled": True, "project": project_id, "operation": op_name}
+    return {"enabled": False, "project": project_id, "http_status": st2, "detail": resp}
+
+
+def _colab_parse_mcp_response(raw_bytes: bytes, content_type: str) -> Any:
+    text = raw_bytes.decode("utf-8", errors="replace").strip()
+    if not text:
+        return None
+    if "text/event-stream" in (content_type or "").lower() or text.startswith("data:") or "\ndata:" in text:
+        last_msg: Any = None
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("data:"):
+                payload = s[5:].strip()
+                if not payload or payload == "[DONE]":
+                    continue
+                try:
+                    ev = json.loads(payload)
+                    if isinstance(ev, dict) and ("result" in ev or "error" in ev):
+                        last_msg = ev
+                except json.JSONDecodeError:
+                    pass
+        if last_msg is not None:
+            return last_msg
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def _colab_mcp_rpc(
+    method: str,
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    require_auth: bool = True,
+    timeout: float = 120.0,
+) -> Dict[str, Any]:
+    headers: Dict[str, str] = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    doc: Optional[Dict[str, Any]] = None
+    if require_auth:
+        doc = _colab_get_valid_auth()
+        headers["Authorization"] = f"Bearer {doc['access_token']}"
+        qp = str(doc.get("quota_project") or "").strip()
+        if qp:
+            headers["x-goog-user-project"] = qp
+
+    payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+    raw_body = json.dumps(payload).encode("utf-8")
+
+    status, resp_headers, raw = http_request(COLAB_MCP_ENDPOINT, method="POST", headers=headers, body=raw_body, timeout=timeout)
+    if status == 401 and require_auth and doc and doc.get("refresh_token"):
+        doc = _colab_get_valid_auth(force_refresh=True)
+        headers["Authorization"] = f"Bearer {doc['access_token']}"
+        status, resp_headers, raw = http_request(COLAB_MCP_ENDPOINT, method="POST", headers=headers, body=raw_body, timeout=timeout)
+
+    parsed = _colab_parse_mcp_response(raw, resp_headers.get("content-type", ""))
+    if status >= 400:
+        raise RuntimeError(f"Colab MCP HTTP {status}: {parsed}")
+    if isinstance(parsed, dict) and parsed.get("error"):
+        raise RuntimeError(f"Colab MCP RPC error: {parsed['error']}")
+    if not isinstance(parsed, dict) or "result" not in parsed:
+        raise RuntimeError(f"Unexpected Colab MCP response ({status}): {str(parsed)[:400]}")
+    return parsed["result"]
+
+
+def _colab_extract_tool_payload(mcp_result: Dict[str, Any]) -> Tuple[bool, Any]:
+    is_err = bool(mcp_result.get("isError"))
+    if "structuredContent" in mcp_result and mcp_result["structuredContent"] is not None:
+        return is_err, mcp_result["structuredContent"]
+    content = mcp_result.get("content") or []
+    texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+    joined = "\n".join(texts).strip()
+    if joined:
+        try:
+            return is_err, json.loads(joined)
+        except json.JSONDecodeError:
+            return is_err, joined
+    return is_err, mcp_result
+
+
+def _colab_call_tool(
+    tool_name: str,
+    arguments: Optional[Dict[str, Any]] = None,
+    *,
+    timeout: float = 360.0,
+    reattach: bool = True,
+    max_attempts: int = 8,
+) -> Dict[str, Any]:
+    args_copy = dict(arguments or {})
+    if tool_name == "create_runtime" and not args_copy.get("requestId"):
+        args_copy["requestId"] = str(uuid.uuid4())
+    if tool_name == "execute_code" and args_copy.get("session") and not args_copy.get("executionId"):
+        args_copy["executionId"] = str(uuid.uuid4())
+
+    can_reattach = reattach and (
+        (tool_name == "create_runtime" and bool(args_copy.get("requestId")))
+        or (tool_name == "execute_code" and bool(args_copy.get("session")) and bool(args_copy.get("executionId")))
+    )
+    attempts = max_attempts if can_reattach else 1
+    last_err: Optional[str] = None
+    for attempt in range(1, attempts + 1):
+        try:
+            res = _colab_mcp_rpc("tools/call", {"name": tool_name, "arguments": args_copy}, require_auth=True, timeout=timeout)
+            is_err, payload = _colab_extract_tool_payload(res)
+            text_err = json.dumps(payload) if not isinstance(payload, str) else payload
+            if is_err and can_reattach and attempt < attempts and ("DEADLINE_EXCEEDED" in text_err or "UNAVAILABLE" in text_err):
+                last_err = text_err
+                time.sleep(2.0)
+                continue
+            return {"ok": not is_err, "tool": tool_name, "result": payload, "raw": res}
+        except Exception as exc:
+            msg = str(exc)
+            if can_reattach and attempt < attempts and ("DEADLINE_EXCEEDED" in msg or "UNAVAILABLE" in msg or "timed out" in msg.lower()):
+                last_err = msg
+                time.sleep(2.0)
+                continue
+            raise
+    raise RuntimeError(f"Colab tool {tool_name} did not complete after {attempts} attempts: {last_err}")
+
+
+def _safe_colab_status(verify: bool = False) -> Dict[str, Any]:
+    try:
+        doc = _colab_load_auth()
+        if not doc or not (doc.get("access_token") or doc.get("refresh_token")):
+            return {
+                "connected": False,
+                "endpoint": COLAB_MCP_ENDPOINT,
+                "auth_file": f"Antigravity_Creative_Bridge/_auth/{COLAB_DRIVE_AUTH_NAME}",
+                "cli_installed": bool(shutil.which("colab")),
+                "hint": "Run `colab auth start` to connect Google Colab Official Hosted MCP.",
+            }
+        info: Dict[str, Any] = {
+            "connected": True,
+            "endpoint": COLAB_MCP_ENDPOINT,
+            "email": doc.get("email") or "",
+            "quota_project": doc.get("quota_project") or "",
+            "has_refresh_token": bool(doc.get("refresh_token")),
+            "expires_at": doc.get("expires_at") or "",
+            "cli_installed": bool(shutil.which("colab")),
+            "auth_file": f"Antigravity_Creative_Bridge/_auth/{COLAB_DRIVE_AUTH_NAME}",
+        }
+        if verify:
+            sub = _colab_call_tool("get_subscription", {}, timeout=30.0, reattach=False)
+            info["verified"] = bool(sub.get("ok"))
+            info["subscription"] = sub.get("result")
+        return info
+    except Exception as exc:
+        return {"connected": False, "endpoint": COLAB_MCP_ENDPOINT, "error": str(exc)}
+
+
+def cmd_colab_ensure(args: argparse.Namespace) -> int:
+    cli_info = _colab_ensure_cli_installed()
+    doc = _colab_load_auth(force_drive=True)
+    if doc:
+        _colab_sync_cli_token(doc)
+    print(json.dumps({"status": "ok", "colab_cli": cli_info, "colab_mcp": _safe_colab_status(verify=bool(doc))}, indent=2))
+    return 0
+
+
+def cmd_colab_auth_start(args: argparse.Namespace) -> int:
+    cfg = _colab_load_client_config(getattr(args, "client_secret_file", "") or "")
+    verifier, challenge = pkce_pair()
+    state = b64url(secrets.token_bytes(24))
+    redirect_uri = COLAB_REMOTE_REDIRECT_URI
+    params = {
+        "response_type": "code",
+        "client_id": cfg["client_id"],
+        "redirect_uri": redirect_uri,
+        "scope": COLAB_DEFAULT_SCOPES,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "access_type": "offline",
+        "prompt": "consent",
+        "token_usage": "remote",
+    }
+    auth_url = f"{COLAB_AUTH_ENDPOINT}?{urllib.parse.urlencode(params)}"
+    pending = {
+        "client_id": cfg["client_id"],
+        "client_secret": cfg["client_secret"],
+        "redirect_uri": redirect_uri,
+        "state": state,
+        "code_verifier": verifier,
+        "quota_project": (getattr(args, "quota_project", "") or "").strip(),
+        "scopes": COLAB_DEFAULT_SCOPES,
+        "created_at": utc_now_iso(),
+    }
+    _colab_save_pending(pending)
+    print(
+        json.dumps(
+            {
+                "status": "authorization_required",
+                "provider": "google_colab_mcp",
+                "endpoint": COLAB_MCP_ENDPOINT,
+                "authorize_url": auth_url,
+                "instructions": (
+                    "Open authorize_url in your browser, sign in with your Google account, approve Colab access, "
+                    "and copy the authorization code shown on Google's page, then run: colab auth finish \"<code>\""
+                ),
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_colab_auth_finish(args: argparse.Namespace) -> int:
+    raw_input = str(args.code_or_url or "").strip()
+    pending = _colab_load_pending()
+    if not pending:
+        raise RuntimeError("No pending Colab OAuth login found. Run `colab auth start` first.")
+
+    code = raw_input
+    if raw_input.startswith("http://") or raw_input.startswith("https://"):
+        parsed = urllib.parse.urlparse(raw_input)
+        qs = urllib.parse.parse_qs(parsed.query)
+        if qs.get("error"):
+            raise RuntimeError(f"Google OAuth returned error: {qs['error'][0]}")
+        code = (qs.get("code") or [""])[0].strip()
+        returned_state = (qs.get("state") or [""])[0].strip()
+        if returned_state and pending.get("state") and returned_state != pending["state"]:
+            raise RuntimeError("OAuth state mismatch — re-run `colab auth start`.")
+    if not code:
+        raise RuntimeError("No authorization code found. Paste the code shown on Google's page.")
+
+    form: Dict[str, str] = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "client_id": pending["client_id"],
+        "redirect_uri": pending["redirect_uri"],
+        "code_verifier": pending["code_verifier"],
+    }
+    if pending.get("client_secret"):
+        form["client_secret"] = pending["client_secret"]
+
+    status, _, tok = http_json(COLAB_TOKEN_ENDPOINT, method="POST", form_body=form, timeout=30.0)
+    if status != 200 or not isinstance(tok, dict) or not tok.get("access_token"):
+        raise RuntimeError(f"Colab OAuth token exchange failed ({status}): {tok}")
+
+    access_token = tok["access_token"]
+    expires_in = int(tok.get("expires_in") or 3600)
+
+    # Fetch Google user email
+    email = ""
+    name = ""
+    st_u, _, uinfo = http_json(
+        "https://www.googleapis.com/oauth2/v3/userinfo",
+        method="GET",
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=20.0,
+    )
+    if st_u == 200 and isinstance(uinfo, dict):
+        email = str(uinfo.get("email") or "")
+        name = str(uinfo.get("name") or "")
+
+    preferred_qp = (getattr(args, "quota_project", "") or pending.get("quota_project") or "").strip()
+    quota_project, available_projects = _colab_discover_quota_project(access_token, preferred=preferred_qp)
+    api_enable_result = _colab_enable_api_on_project(access_token, quota_project)
+
+    auth_doc = {
+        "provider": "google_colab_mcp",
+        "endpoint": COLAB_MCP_ENDPOINT,
+        "client_id": pending["client_id"],
+        "client_secret": pending.get("client_secret") or "",
+        "access_token": access_token,
+        "refresh_token": tok.get("refresh_token") or "",
+        "scopes": tok.get("scope") or pending.get("scopes") or COLAB_DEFAULT_SCOPES,
+        "expires_at": (utc_now() + datetime.timedelta(seconds=max(60, expires_in - 60))).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "quota_project": quota_project,
+        "email": email,
+        "name": name,
+        "connected_at": utc_now_iso(),
+    }
+    _colab_save_auth(auth_doc, sync_drive=True)
+    _colab_clear_pending()
+
+    # Live smoke check against https://colaboratory.googleapis.com/mcp
+    verification: Dict[str, Any] = {}
+    try:
+        sub = _colab_call_tool("get_subscription", {}, timeout=30.0, reattach=False)
+        specs = _colab_call_tool("list_runtime_specs", {}, timeout=30.0, reattach=False)
+        verification = {
+            "mcp_ok": bool(sub.get("ok") and specs.get("ok")),
+            "subscription": sub.get("result"),
+            "runtime_specs": specs.get("result"),
+        }
+    except Exception as exc:
+        verification = {"mcp_ok": False, "error": str(exc)}
+
+    print(
+        json.dumps(
+            {
+                "status": "connected",
+                "endpoint": COLAB_MCP_ENDPOINT,
+                "email": email,
+                "quota_project": quota_project,
+                "available_projects": available_projects[:10],
+                "api_enable": api_enable_result,
+                "has_refresh_token": bool(auth_doc.get("refresh_token")),
+                "persisted_to": f"Antigravity_Creative_Bridge/_auth/{COLAB_DRIVE_AUTH_NAME}",
+                "verification": verification,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_colab_auth_status(args: argparse.Namespace) -> int:
+    print(json.dumps(_safe_colab_status(verify=bool(getattr(args, "verify", False))), indent=2))
+    return 0
+
+
+def cmd_colab_set_project(args: argparse.Namespace) -> int:
+    doc = _colab_get_valid_auth()
+    project_id = str(args.project_id or "").strip()
+    if not project_id:
+        raise RuntimeError("project_id is required.")
+    en = _colab_enable_api_on_project(doc["access_token"], project_id)
+    doc["quota_project"] = project_id
+    _colab_save_auth(doc, sync_drive=True)
+    print(json.dumps({"status": "updated", "quota_project": project_id, "api_enable": en, "verify": _safe_colab_status(verify=True)}, indent=2))
+    return 0
+
+
+def cmd_colab_tools(args: argparse.Namespace) -> int:
+    res = _colab_mcp_rpc("tools/list", {}, require_auth=False, timeout=30.0)
+    tools = res.get("tools") or []
+    schema_name = (getattr(args, "schema", "") or "").strip()
+    filt = (getattr(args, "filter", "") or "").strip().lower()
+    if schema_name:
+        matches = [t for t in tools if t.get("name") == schema_name]
+        print(json.dumps({"endpoint": COLAB_MCP_ENDPOINT, "tool": matches[0] if matches else None}, indent=2))
+        return 0
+    matched = [
+        {"name": t.get("name"), "description": (t.get("description") or "").splitlines()[0]}
+        for t in tools
+        if not filt or filt in str(t.get("name", "")).lower() or filt in str(t.get("description", "")).lower()
+    ]
+    print(json.dumps({"endpoint": COLAB_MCP_ENDPOINT, "total": len(tools), "matched": len(matched), "tools": matched}, indent=2))
+    return 0
+
+
+def cmd_colab_call(args: argparse.Namespace) -> int:
+    raw_args: Dict[str, Any] = {}
+    if getattr(args, "args_file", ""):
+        raw_args = json.loads(Path(args.args_file).read_text(encoding="utf-8"))
+    elif getattr(args, "args", ""):
+        raw_args = json.loads(args.args)
+    out = _colab_call_tool(
+        args.tool_name,
+        raw_args,
+        timeout=float(getattr(args, "timeout", 360.0)),
+        reattach=not bool(getattr(args, "no_reattach", False)),
+    )
+    print(json.dumps(out, indent=2))
+    return 0 if out.get("ok") else 1
+
+
+def cmd_colab_run(args: argparse.Namespace) -> int:
+    code_str = args.code or ""
+    if getattr(args, "code_file", ""):
+        code_str = Path(args.code_file).read_text(encoding="utf-8")
+    if not code_str.strip():
+        raise RuntimeError("Provide --code or --code-file.")
+    target = str(args.target or "").strip()
+    call_args: Dict[str, Any] = {"code": code_str}
+    if "/sessions/" in target:
+        call_args["session"] = target
+        call_args["executionId"] = str(uuid.uuid4())
+    else:
+        call_args["runtime"] = target if target.startswith("runtimes/") else f"runtimes/{target}"
+    out = _colab_call_tool("execute_code", call_args, timeout=float(getattr(args, "timeout", 360.0)), reattach=True)
+    print(json.dumps(out, indent=2))
+    return 0 if out.get("ok") else 1
+
+
+def _colab_runtime_connection(runtime_name: str) -> Tuple[str, str]:
+    rname = runtime_name if runtime_name.startswith("runtimes/") else f"runtimes/{runtime_name}"
+    res = _colab_call_tool("get_runtime", {"name": rname}, timeout=30.0, reattach=False)
+    if not res.get("ok") or not isinstance(res.get("result"), dict):
+        raise RuntimeError(f"Could not get runtime connectionInfo for {rname}: {res}")
+    ci = res["result"].get("connectionInfo") or {}
+    url = str(ci.get("url") or "").rstrip("/")
+    tok = str(ci.get("token") or "")
+    if not url or not tok:
+        raise RuntimeError(f"Missing connectionInfo.url/token on runtime {rname}")
+    return url, tok
+
+
+def cmd_colab_upload(args: argparse.Namespace) -> int:
+    local_path = Path(args.local_file).expanduser()
+    if not local_path.is_file():
+        raise RuntimeError(f"Local file not found: {local_path}")
+    remote_path = str(args.remote_path).lstrip("/")
+    url, tok = _colab_runtime_connection(args.runtime)
+    hdrs = {"X-Colab-Runtime-Proxy-Token": tok, "Content-Type": "application/json"}
+
+    # Ensure parent directories exist one level at a time
+    parts = remote_path.split("/")[:-1]
+    cur = ""
+    for seg in parts:
+        cur = f"{cur}/{seg}" if cur else seg
+        http_json(f"{url}/api/contents/{urllib.parse.quote(cur, safe='/')}", method="PUT", headers=hdrs, json_body={"type": "directory"}, timeout=30.0)
+
+    size = local_path.stat().st_size
+    chunk_size = 24 * 1024 * 1024
+    put_url = f"{url}/api/contents/{urllib.parse.quote(remote_path, safe='/')}"
+    if size <= chunk_size:
+        b64 = base64.b64encode(local_path.read_bytes()).decode("ascii")
+        st, _, resp = http_json(put_url, method="PUT", headers=hdrs, json_body={"type": "file", "format": "base64", "content": b64}, timeout=180.0)
+        if st >= 300:
+            raise RuntimeError(f"Upload failed ({st}): {resp}")
+    else:
+        with open(local_path, "rb") as f:
+            idx = 1
+            sent = 0
+            while sent < size:
+                buf = f.read(chunk_size)
+                sent += len(buf)
+                chunk_num = -1 if sent >= size else idx
+                b64 = base64.b64encode(buf).decode("ascii")
+                st, _, resp = http_json(
+                    put_url,
+                    method="PUT",
+                    headers=hdrs,
+                    json_body={"type": "file", "format": "base64", "content": b64, "chunk": chunk_num},
+                    timeout=180.0,
+                )
+                if st >= 300:
+                    raise RuntimeError(f"Chunked upload failed at chunk {chunk_num} ({st}): {resp}")
+                idx += 1
+    print(json.dumps({"status": "uploaded", "runtime": args.runtime, "remote_path": f"/{remote_path}", "bytes": size}, indent=2))
+    return 0
+
+
+def cmd_colab_download(args: argparse.Namespace) -> int:
+    remote_path = str(args.remote_path).lstrip("/")
+    out_path = Path(args.out).expanduser()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    url, tok = _colab_runtime_connection(args.runtime)
+    dl_url = f"{url}/files/{urllib.parse.quote(remote_path, safe='/')}"
+    req = urllib.request.Request(dl_url, headers={"X-Colab-Runtime-Proxy-Token": tok, "User-Agent": f"Antigravity-Creative-Studio/{VERSION}"})
+    total = 0
+    with urllib.request.urlopen(req, timeout=300.0) as resp, open(out_path, "wb") as f:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+            total += len(chunk)
+    print(json.dumps({"status": "downloaded", "runtime": args.runtime, "remote_path": f"/{remote_path}", "saved_to": str(out_path), "bytes": total}, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Storyblocks + Freepik/Magnific + Frame.io V4 + Framekit/Digisell + Seamlift + Envato + Google Flow + Artlist)")
+    p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Storyblocks + Freepik/Magnific + Frame.io V4 + Framekit/Digisell + Cloudflare + Google Colab + Seamlift + Envato + Google Flow + Artlist)")
     sub = p.add_subparsers(dest="group", required=True)
 
     # unified status
@@ -4709,6 +5409,62 @@ def build_parser() -> argparse.ArgumentParser:
     add_mcp_provider_subparser(sub, "framekit", FRAMEKIT_PROVIDER, "inbox_framekit", with_guest=False, aliases=["digisell"])
     add_mcp_provider_subparser(sub, "envato", ENVATO_PROVIDER, "inbox_envato", with_guest=True)
     add_mcp_provider_subparser(sub, "cloudflare", CLOUDFLARE_PROVIDER, "inbox_other", with_guest=False, aliases=["cf"])
+
+    # Google Colab Official Hosted MCP (https://colaboratory.googleapis.com/mcp)
+    p_colab = sub.add_parser("colab", help="Google Colab Official Hosted MCP (https://colaboratory.googleapis.com/mcp) — CPU/GPU/TPU runtimes, sessions, execute_code & file transfer")
+    s_colab = p_colab.add_subparsers(dest="colab_cmd", required=True)
+
+    p_ca = s_colab.add_parser("auth", help="Authenticate Google Colab MCP (persisted privately in Drive _auth/colab_oauth.json)")
+    s_ca = p_ca.add_subparsers(dest="colab_auth_cmd", required=True)
+    p_cas = s_ca.add_parser("start", help="Generate 1-click Google OAuth URL with colaboratory scope")
+    p_cas.add_argument("--quota-project", default="", help="Preferred Google Cloud quota project ID (defaults to drive-to-vimeo or auto-discovered)")
+    p_cas.add_argument("--client-secret-file", default="", help="Optional custom Desktop OAuth client_secret.json (defaults to official google-colab-cli client)")
+    p_cas.set_defaults(func=cmd_colab_auth_start)
+    p_caf = s_ca.add_parser("finish", help="Exchange authorization code, auto-enable colaboratory.googleapis.com, and persist token to Drive")
+    p_caf.add_argument("code_or_url", help="Authorization code shown on Google's page (or callback URL)")
+    p_caf.add_argument("--quota-project", default="", help="Optional quota project override")
+    p_caf.set_defaults(func=cmd_colab_auth_finish)
+    p_cast = s_ca.add_parser("status", help="Check Google Colab MCP auth & subscription status")
+    p_cast.add_argument("--verify", action="store_true")
+    p_cast.set_defaults(func=cmd_colab_auth_status)
+    p_casp = s_ca.add_parser("set-project", help="Switch Google Cloud quota project and enable colaboratory.googleapis.com")
+    p_casp.add_argument("project_id")
+    p_casp.set_defaults(func=cmd_colab_set_project)
+
+    p_ce = s_colab.add_parser("ensure", help="Ensure google-colab-cli is installed and restore Drive-persisted Colab credentials")
+    p_ce.set_defaults(func=cmd_colab_ensure)
+
+    p_ct = s_colab.add_parser("tools", help="List all 10 official tools on https://colaboratory.googleapis.com/mcp")
+    p_ct.add_argument("--filter", default="")
+    p_ct.add_argument("--schema", default="")
+    p_ct.set_defaults(func=cmd_colab_tools)
+
+    p_cc = s_colab.add_parser("call", help="Invoke any official Google Colab MCP tool (auto UUID + reattach on timeout)")
+    p_cc.add_argument("tool_name")
+    p_cc.add_argument("--args", default="")
+    p_cc.add_argument("--args-file", default="")
+    p_cc.add_argument("--timeout", type=float, default=360.0)
+    p_cc.add_argument("--no-reattach", action="store_true")
+    p_cc.set_defaults(func=cmd_colab_call)
+
+    p_cr = s_colab.add_parser("run", help="Run Python code on a Colab runtime or stateful session")
+    p_cr.add_argument("target", help="Runtime name (runtimes/<id>) or session name (runtimes/<id>/sessions/<sid>)")
+    p_cr.add_argument("--code", default="")
+    p_cr.add_argument("--code-file", default="")
+    p_cr.add_argument("--timeout", type=float, default=360.0)
+    p_cr.set_defaults(func=cmd_colab_run)
+
+    p_cu = s_colab.add_parser("upload", help="Upload a local file directly to a Colab runtime via Jupyter proxy (supports large files)")
+    p_cu.add_argument("runtime", help="Runtime ID or runtimes/<id>")
+    p_cu.add_argument("local_file")
+    p_cu.add_argument("remote_path", help="Destination path on runtime, e.g. content/data.mp4")
+    p_cu.set_defaults(func=cmd_colab_upload)
+
+    p_cd = s_colab.add_parser("download", help="Download a file directly from a Colab runtime via Jupyter proxy")
+    p_cd.add_argument("runtime", help="Runtime ID or runtimes/<id>")
+    p_cd.add_argument("remote_path", help="Path on runtime, e.g. content/output.mp4")
+    p_cd.add_argument("--out", required=True, help="Local destination file path")
+    p_cd.set_defaults(func=cmd_colab_download)
 
     # Sume CLI (115 live AI image/video/lipsync models + Drive key persistence & fallback)
     p_sume = sub.add_parser("sume", help="Sume CLI & API (https://api.sume.com) with Drive persistence and primary->backup fallback")
