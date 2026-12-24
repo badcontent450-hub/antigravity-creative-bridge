@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Antigravity Creative Studio Connector CLI (v1.12.0)
+Antigravity Creative Studio Connector CLI (v1.13.0)
 ====================================================
 Zero third-party dependencies (pure Python 3.12 standard library).
 
@@ -63,7 +63,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 CLIENT_NAME = "Antigravity Creative Studio Bridge"
 
@@ -5058,6 +5058,37 @@ def _colab_call_tool(
     raise RuntimeError(f"Colab tool {tool_name} did not complete after {attempts} attempts: {last_err}")
 
 
+def _colab_get_usage() -> Dict[str, Any]:
+    url = "https://colab.research.google.com/tun/m/ccu-info?authuser=0"
+    for attempt in range(2):
+        doc = _colab_get_valid_auth(force_refresh=(attempt == 1))
+        status, _, raw = http_request(
+            url,
+            method="GET",
+            headers={
+                "Authorization": f"Bearer {doc['access_token']}",
+                "Accept": "application/json",
+                "X-Colab-Client-Agent": "colab-cli",
+            },
+            timeout=25.0,
+        )
+        if status == 401 and attempt == 0:
+            continue
+        text = raw.decode("utf-8", errors="replace").strip()
+        if text.startswith(")]}'"):
+            text = text[4:].lstrip("\r\n")
+        if 200 <= status < 300:
+            data = json.loads(text) if text else {}
+            return {
+                "current_balance": float(data.get("currentBalance") or 0.0),
+                "usage_rate_hourly": float(data.get("consumptionRateHourly") or 0.0),
+                "active_assignments": int(data.get("assignmentsCount") or 0),
+                "email": doc.get("email") or "",
+            }
+        raise RuntimeError(f"Colab ccu-info failed (HTTP {status}): {text[:300]}")
+    raise RuntimeError("Colab ccu-info failed after token refresh.")
+
+
 def _safe_colab_status(verify: bool = False) -> Dict[str, Any]:
     try:
         doc = _colab_load_auth()
@@ -5083,6 +5114,10 @@ def _safe_colab_status(verify: bool = False) -> Dict[str, Any]:
             sub = _colab_call_tool("get_subscription", {}, timeout=30.0, reattach=False)
             info["verified"] = bool(sub.get("ok"))
             info["subscription"] = sub.get("result")
+            try:
+                info["usage"] = _colab_get_usage()
+            except Exception as uexc:
+                info["usage_error"] = str(uexc)[:200]
         return info
     except Exception as exc:
         return {"connected": False, "endpoint": COLAB_MCP_ENDPOINT, "error": str(exc)}
@@ -5393,6 +5428,62 @@ def cmd_colab_download(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_colab_usage(args: argparse.Namespace) -> int:
+    usage = _colab_get_usage()
+    runtimes_res = _colab_call_tool("list_runtimes", {}, timeout=30.0, reattach=False)
+    runtimes = (runtimes_res.get("result") or {}).get("runtimes") if isinstance(runtimes_res.get("result"), dict) else []
+    print(
+        json.dumps(
+            {
+                "status": "ok",
+                **usage,
+                "active_runtimes": [
+                    {
+                        "name": r.get("name"),
+                        "state": r.get("state"),
+                        "spec": r.get("runtimeSpec"),
+                    }
+                    for r in (runtimes or [])
+                ],
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_colab_stop_all(args: argparse.Namespace) -> int:
+    runtimes_res = _colab_call_tool("list_runtimes", {}, timeout=30.0, reattach=False)
+    runtimes = (runtimes_res.get("result") or {}).get("runtimes") if isinstance(runtimes_res.get("result"), dict) else []
+    deleted: List[Dict[str, Any]] = []
+    for r in runtimes or []:
+        rname = r.get("name")
+        if not rname:
+            continue
+        res = _colab_call_tool("delete_runtime", {"name": rname}, timeout=45.0, reattach=False)
+        deleted.append({"name": rname, "ok": bool(res.get("ok"))})
+    remaining_res = _colab_call_tool("list_runtimes", {}, timeout=30.0, reattach=False)
+    remaining = (remaining_res.get("result") or {}).get("runtimes") if isinstance(remaining_res.get("result"), dict) else []
+    usage = None
+    try:
+        usage = _colab_get_usage()
+    except Exception:
+        pass
+    print(
+        json.dumps(
+            {
+                "status": "ok",
+                "deleted_count": len(deleted),
+                "deleted": deleted,
+                "remaining_runtimes": len(remaining or []),
+                "usage": usage,
+            },
+            indent=2,
+        )
+    )
+    return 0 if not remaining else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Antigravity Creative Studio Connector (Storyblocks + Freepik/Magnific + Frame.io V4 + Framekit/Digisell + Cloudflare + Google Colab + Seamlift + Envato + Google Flow + Artlist)")
     sub = p.add_subparsers(dest="group", required=True)
@@ -5433,6 +5524,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_ce = s_colab.add_parser("ensure", help="Ensure google-colab-cli is installed and restore Drive-persisted Colab credentials")
     p_ce.set_defaults(func=cmd_colab_ensure)
+
+    p_cus = s_colab.add_parser("usage", help="Check live Colab Pro+ compute-unit balance, hourly burn rate, and active runtimes")
+    p_cus.set_defaults(func=cmd_colab_usage)
+
+    p_csa = s_colab.add_parser("stop-all", help="Immediately terminate ALL active Colab runtimes and verify 0.00/hr burn rate")
+    p_csa.set_defaults(func=cmd_colab_stop_all)
 
     p_ct = s_colab.add_parser("tools", help="List all 10 official tools on https://colaboratory.googleapis.com/mcp")
     p_ct.add_argument("--filter", default="")
